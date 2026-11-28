@@ -46,6 +46,8 @@ const ICO = {
   liquidez: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  tarjeta: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
+  casa: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
 };
 const icono = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[k] || ""}</svg>`;
 const cert = c => `<span class="cert ${c}">${ETQ[c] || c}</span>`;
@@ -714,24 +716,118 @@ function alertaLlegas(sel){
   if (!T.length && p.min && p.min.saldo < 0) h += `<section class="aviso-mes" role="alert"><b>No llegas: el ${corta(p.min.fecha)} quedas en ${eur(p.min.saldo)}</b></section>`;
   return h;
 }
+// INICIO (v6, 28/11/2026): panel de un vistazo, como una app de banca con varias entidades.
+// 1) Ahorro total y lo que queda libre de verdad. 2) Cada banco por separado: saldo, lo que entra y sale en 30 días,
+// su día más justo, el próximo pago, sus tarjetas y sus deudas. 3) La suma de los dos con el total.
+// 4) Próximos pagos de los dos bancos en una sola lista. 5) Colchón, lo fijo y patrimonio.
+// Todo sale de prevision(): solo importes exactos o último real. Lo que no tiene importe se enseña como «¿?» y no se resta.
+const DIAS_PANEL = 30;
+const etq = (t, cls) => `<span class="etq ${cls || ""}">${t}</span>`;
+const ETQ_REAL = etq("Real", "real"), ETQ_PREV = etq("Previsto", "prev"), ETQ_SIN = etq("Sin importe", "sin");
+function resumenBanco(c){
+  const p = c.saldo == null ? null : prevision(DIAS_PANEL, null, c.id), ev = p ? p.ev : [];
+  const con = ev.filter(e => e.importe != null && e.importe !== 0);
+  const entra = r2(con.filter(e => e.importe > 0).reduce((a, e) => a + e.importe, 0));
+  const sale = r2(-con.filter(e => e.importe < 0).reduce((a, e) => a + e.importe, 0));
+  const pagos = ev.filter(e => e.clase !== "aviso" && (e.importe == null ? e.certeza === "sin_importe" && e.clase !== "ingreso" : e.importe < 0));
+  const T = C.tarjetas, tieneTj = !!(T && T.dia_cargo && idCuenta(T) === c.id);
+  const tj = tieneTj && c.saldo != null ? prevision(60, null, c.id).ev.filter(e => e.origen === "tarjeta") : [];
+  const deudas = C.deudas.filter(d => d.cuenta === c.id).map(d => ({...d, viva: pendienteDe(d)}));
+  const t = p ? tensiones(DIAS_PANEL, c.id)[0] || null : null;
+  const estado = !p ? {cls: "neutro", t: "Falta el saldo"}
+    : t ? {cls: "malo", t: "En negativo el " + corta(t.s.primero.fecha)}
+    : p.min && p.min.saldo < 0 ? {cls: "malo", t: "En negativo el " + corta(p.min.fecha)}
+    : {cls: "bueno", t: "Llega al " + corta(p.fin)};
+  return {c, p, entra, sale, pagos, prox: pagos[0] || null, tieneTj, tj, deudas, t, estado, sin: ev.filter(e => e.certeza === "sin_importe")};
+}
+const valPrev = (v, neg) => v == null ? "¿?" : `<span class="${v < 0 ? "mal" : ""}">${neg ? eur(-v, true) : eur(v)}</span>`;
+function tarjetaBanco(r, solo){
+  const {c, p} = r;
+  const fila = (n, v, e, d) => `<li><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span>${e || ""}</li>`;
+  let h = `<article class="bcard ${c.cls}">
+    <header class="bc-cab"><span class="bc-nom"><span class="pb"></span>${esc(c.nombre)}<small>${esc(c.entidad || "")}</small></span><span class="bc-est ${r.estado.cls}"><i></i>${r.estado.t}</span></header>
+    <div class="bc-saldo num">${eurS(c.saldo)}</div>
+    <div class="bc-meta">${c.saldo == null ? ETQ_SIN : ETQ_REAL} ${esc(origenTxt(c))}</div>`;
+  if (p){
+    const m = p.min, libre = m ? r2(Math.max(0, m.saldo)) : null;
+    h += `<div class="bc-kpis">
+      <div><small>Entra · ${DIAS_PANEL} d</small><b class="num positivo">${eur(r.entra, true)}</b></div>
+      <div><small>Sale · ${DIAS_PANEL} d</small><b class="num">${eur(-r.sale, true)}</b></div>
+      <div><small>Día más justo</small><b class="num ${m && m.saldo < 0 ? "mal" : ""}">${m ? eur(m.saldo) : "¿?"}</b><span>${m ? corta(m.fecha) : ""}</span></div>
+      <div><small>Libre para gastar</small><b class="num ${m && m.saldo < 0 ? "mal" : "bien"}">${libre == null ? "¿?" : eur(libre)}</b><span>${m && m.saldo < 0 ? "faltan " + eur(-m.saldo) : "sin bajar de 0"}</span></div>
+    </div>`;
+    // El aviso de negativo va una sola vez, arriba (alertaLlegas), con lo que falta y antes de qué día
+    h += `<ul class="bc-filas">`;
+    if (r.prox) h += fila("Próximo pago", r.prox.importe == null ? "¿?" : eur(r.prox.importe, true), r.prox.importe == null ? ETQ_SIN : etq(ETQ[r.prox.certeza] || "Exacto", "prev"), corta(r.prox.fecha) + " · " + esc(cap(r.prox.concepto)));
+    else h += fila("Próximo pago", "—", "", `Nada previsto en ${DIAS_PANEL} días`);
+    h += fila(`Pagos en ${DIAS_PANEL} días`, String(r.pagos.length), "", r.sin.length ? plural(r.sin.length, "sin importe", "sin importe") + " (no se restan)" : "todos con importe");
+    h += fila(`Saldo el ${corta(p.fin)}`, valPrev(p.final), ETQ_PREV, "si no hay más gastos que los previstos");
+    h += `</ul>`;
+  }
+  h += `<div class="bc-sec"><h4>${icono("tarjeta")}Tarjetas</h4>`;
+  if (!r.tieneTj) h += `<p class="bc-vacio">Sin tarjetas de crédito en este banco.</p>`;
+  else {
+    h += `<ul class="bc-filas">${r.tj.map(e => fila("Cargo del " + corta(e.fecha), e.importe == null ? "¿?" : eur(e.importe, true), e.importe == null ? ETQ_SIN : ETQ_REAL, e.importe == null ? "se sabrá con la liquidación" : "liquidación ya emitida")).join("")}`;
+    for (const d of r.deudas.filter(d => /tarjeta/i.test(d.id + " " + d.nombre))) h += fila("Aplazado pendiente", eur(d.viva), ETQ_REAL, d.a_fecha ? "a " + corta(leer(d.a_fecha)) : "");
+    h += `</ul>`;
+  }
+  h += `</div>`;
+  const otras = r.deudas.filter(d => !/tarjeta/i.test(d.id + " " + d.nombre));
+  if (otras.length) h += `<div class="bc-sec"><h4>${icono("casa")}Préstamos</h4><ul class="bc-filas">${otras.map(d => fila(esc(d.nombre), eur(d.viva), ETQ_REAL, "capital pendiente")).join("")}</ul></div>`;
+  if (!solo && MULTI) h += `<button class="bc-ver" type="button" data-cuenta="${esc(c.id)}">Ver solo ${esc(c.nombre)} →</button>`;
+  return h + `</article>`;
+}
+function tablaSuma(R){
+  const pt = prevision(DIAS_PANEL, null, "todas"), conS = R.filter(r => r.p);
+  const tot = {saldo: r2(conS.reduce((a, r) => a + r.c.saldo, 0)), entra: r2(conS.reduce((a, r) => a + r.entra, 0)), sale: r2(conS.reduce((a, r) => a + r.sale, 0))};
+  const col = (r, f) => r.p ? f(r) : "¿?";
+  const filas = [
+    ["Saldo hoy", ETQ_REAL, r => eur(r.c.saldo), eur(tot.saldo)],
+    [`Entra en ${DIAS_PANEL} días`, ETQ_PREV, r => eur(r.entra, true), eur(tot.entra, true)],
+    [`Sale en ${DIAS_PANEL} días`, ETQ_PREV, r => eur(-r.sale, true), eur(-tot.sale, true)],
+    [`Saldo el ${corta(pt.fin)}`, ETQ_PREV, r => valPrev(r.p.final), valPrev(pt.final)],
+    ["Día más justo", ETQ_PREV, r => r.p.min ? `${valPrev(r.p.min.saldo)}<small>${corta(r.p.min.fecha)}</small>` : "¿?", pt.min ? `${valPrev(pt.min.saldo)}<small>${corta(pt.min.fecha)}</small>` : "¿?"]];
+  return `<section class="bloque suma"><h3>Los dos bancos juntos</h3>
+    <div class="tabla-suma" role="table"><div class="ts-f ts-cab" role="row"><span role="columnheader"></span>${R.map(r => `<span role="columnheader" class="${r.c.cls}"><span class="pb"></span>${esc(r.c.nombre)}</span>`).join("")}<span role="columnheader" class="ts-tot">Total</span></div>
+    ${filas.map(([n, e, f, t]) => `<div class="ts-f" role="row"><span role="rowheader">${n} ${e}</span>${R.map(r => `<span class="num" role="cell">${col(r, f)}</span>`).join("")}<span class="num ts-tot" role="cell">${t}</span></div>`).join("")}</div>
+    <p class="nota">Previsto = saldo real + lo fijo y lo comprometido con importe exacto o último real. No se restan el día a día ni lo que aún no tiene importe${pt.sin.length ? ` (${plural(pt.sin.length, "cargo", "cargos")}: ${esc(pt.sin.map(e => e.concepto).join(", "))})` : ""}. Un traspaso entre tus cuentas no cambia el total.</p></section>`;
+}
 function vistaInicio(el){
   const sel = SEL(), todas = sel === "todas", c = todas ? null : cuentaDe(sel);
-  const p = prevision(45, null, sel), fm = fijosMensuales(sel), dif = r2(fm.ing - fm.gas);
-  const proximos = p.ev.filter(e => e.certeza !== "aviso").slice(0, 5);
+  const fm = fijosMensuales(sel), dif = r2(fm.ing - fm.gas);
+  const p = prevision(DIAS_PANEL, null, sel);
+  const proximos = p.ev.filter(e => e.certeza !== "aviso" && !e.neutro);
   const sinFecha = C.pendientes.filter(x => !x.fecha && enSel(x, sel)).map(x => x.nombre.replace(/ \(.*\)$/, ""));
-  const P = patrimonio(), enCuentas = P.liq.enCuentas;
-  const tarjeta = q => `<button class="cta ${q.cls}" type="button" data-cuenta="${esc(q.id)}" aria-label="Ver solo ${esc(q.nombre)}"><span class="cta-n"><span class="pb"></span>${esc(q.nombre)}</span><span class="cta-v num">${eurS(q.saldo)}</span></button>`;
-  let h = `<div class="heroe ${c ? c.cls : "b-neutro"} ${todas && MULTI ? "con-cuentas" : ""}">
-      <div><div class="n">${todas ? "Tienes" : esc(c.nombre)}</div><div class="grande num">${todas ? eur(enCuentas) : eurS(c.saldo)}</div></div>
-      ${todas && MULTI ? `<div class="h-cuentas">${CUENTAS.map(tarjeta).join("")}</div>` : ""}
-    </div>
-    ${alertaLlegas(sel)}
-    <button class="tile solo ${dif < 0 ? "alerta" : ""}" type="button" data-ir="futuro"><div class="n">Cada mes, lo fijo</div><div class="v num ${dif < 0 ? "mal" : "bien"}">${eur(dif, true)}</div><div class="d">${dif < 0 ? "Sale más de lo que entra" : "Entra más de lo que sale"}</div></button>
-    <div class="bloque"><h3>Lo próximo <button class="enlace" type="button" data-ir="futuro">Ver todo</button></h3>${proximos.length ? `<ul class="movs">${proximos.map(e => filaMov(e, false, MULTI && todas)).join("")}</ul>` : `<p class="sub">Nada previsto.</p>`}
-      ${sinFecha.length ? `<p class="nota">Sin saber todavía: ${esc(sinFecha.join(" · "))}</p>` : ""}</div>`;
-  if (todas) h += `<details class="metodo"><summary>Patrimonio</summary><ul class="lista">
-      <li><span class="nom">Tienes</span><span class="val num">${eur(P.activos)}</span></li>
-      ${P.deudas.map(d => `<li><span class="nom">${esc(d.nombre)}</span><span class="val num">${eur(-d.viva)}</span></li>`).join("")}
+  const P = patrimonio(), L = P.liq, enCuentas = L.enCuentas;
+  const R = selCuentas(sel).map(resumenBanco);
+  let h = "";
+  if (todas){
+    const libre = r2(enCuentas - L.comprometido), colchon = COLCHON_BASE(), fr = colchon ? libre / colchon : 0;
+    const barra = MULTI && enCuentas > 0 ? `<div class="h-barra" aria-hidden="true">${CON_SALDO.filter(q => q.saldo > 0).map(q => `<i class="${q.cls}" style="flex:${q.saldo}"></i>`).join("")}</div>` : "";
+    h += `<div class="heroe b-neutro panel">
+      <div class="h-top"><div><div class="n">Ahorro total en tus cuentas ${etq("Real", "real-o")}</div><div class="grande num">${eur(enCuentas)}</div></div></div>
+      ${barra}
+      <div class="h-bancos">${CUENTAS.map(q => `<button type="button" class="hb ${q.cls}" data-cuenta="${esc(q.id)}"><span><span class="pb"></span>${esc(q.nombre)}</span><b class="num">${eurS(q.saldo)}</b></button>`).join("")}</div>
+      <div class="h-libre"><span>Reservado para pagos pendientes<b class="num">${eur(-L.comprometido)}</b></span><span>Libre de verdad<b class="num ${libre < 0 ? "rojo" : ""}">${eur(libre)}</b></span></div>
+    </div>`;
+    h += alertaLlegas(sel);
+    h += `<div class="bancos-grid">${R.map(r => tarjetaBanco(r)).join("")}</div>`;
+    if (MULTI) h += tablaSuma(R);
+    h += `<div class="cifras tres-c">
+      <button class="tile" type="button" data-ir="futuro"><div class="n">Lo fijo cada mes</div><div class="v num ${dif < 0 ? "mal" : "bien"}">${eur(dif, true)}</div><div class="d">${dif < 0 ? "sale más de lo que entra" : "entra más de lo que sale"}${hayNomina() ? "" : " · sin nómina fija aún"}</div></button>
+      <div class="tile"><div class="n">Colchón base</div><div class="v num ${fr < 1 ? "mal" : "bien"}">${Math.round(Math.max(0, fr) * 100)} %</div><div class="d">${eur(Math.max(0, libre))} libres de ${eur(colchon)}</div></div>
+      <div class="tile"><div class="n">Patrimonio neto</div><div class="v num ${P.neto < 0 ? "mal" : ""}">${eur(P.neto)}</div><div class="d">tienes ${eur0(P.activos)} · debes ${eur0(P.pasivos)}</div></div>
+    </div>`;
+  } else {
+    h += alertaLlegas(sel) + tarjetaBanco(R[0], true);
+  }
+  h += `<div class="bloque"><h3>Próximos ${DIAS_PANEL} días <button class="enlace" type="button" data-ir="futuro">Calendario y más</button></h3>${proximos.length ? `<ul class="movs">${proximos.slice(0, ESTADO.verTodos ? 99 : 8).map(e => filaMov(e, !todas || !MULTI, MULTI && todas)).join("")}</ul>${proximos.length > 8 && !ESTADO.verTodos ? `<button class="enlace" type="button" data-vertodos>Ver los ${proximos.length}</button>` : ""}` : `<p class="sub">Nada previsto.</p>`}
+    ${sinFecha.length ? `<p class="nota">Sin fecha todavía (no entran en la previsión): ${esc(sinFecha.join(" · "))}</p>` : ""}</div>`;
+  if (todas) h += `<details class="metodo"><summary>Lo que tienes y lo que debes</summary><ul class="lista">
+      ${L.partes.filter(x => x.v != null).map(x => `<li><span class="nom">${x.c ? punto(x.c) + " " : ""}${esc(x.n)}</span><span class="val num">${eur(x.v)}</span></li>`).join("")}
+      ${P.inm.map(b => `<li><span class="nom">${esc(b.nombre)}</span><span class="val num">${eur(b.valor)}</span></li>`).join("")}
+      ${L.comprometido ? `<li><span class="nom">Pagos comprometidos</span><span class="val num">${eur(-L.comprometido)}</span></li>` : ""}
+      ${P.deudas.map(d => `<li><span class="nom">${d.cuenta ? punto(cuentaDe(d.cuenta)) + " " : ""}${esc(d.nombre)}</span><span class="val num">${eur(-d.viva)}</span></li>`).join("")}
       <li><span class="nom"><b>Patrimonio neto</b></span><span class="val num ${P.neto < 0 ? "mal" : ""}"><b>${eur(P.neto)}</b></span></li></ul></details>`;
   el.innerHTML = h;
 }

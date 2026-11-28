@@ -14,7 +14,8 @@
 <title>Finanzas de Alberto</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <!--
-  App de finanzas de Alberto · v5.0 (15/11/2026): Inicio simple (saldo por banco, aviso solo si no llegas en 30 días, una cifra mensual)
+  App de finanzas de Alberto · v6.0 (28/11/2026): Inicio en panel: ahorro total, cada banco por separado (saldo, pagos, tarjetas, deudas) y la suma
+  (v5.0, 15/11/2026: Inicio simple. Copia de la v5 en _organizador/copias_2026-11-28/app_v5_antes_rediseno/; la diferencia con la v5 es solo vistaInicio y sus estilos)
   - Los datos NO están aquí: están en datos.js, que genera generar_datos.py desde ../datos/.
   - Esta página solo lee window.DATOS, calcula y pinta. No modifica nada.
   - Regla de la app: ningún importe inventado. Lo que no se sabe sale como «sin importe» y no se resta.
@@ -388,6 +389,53 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
 .barra button[aria-current="page"]{color:var(--tinta)}
 .barra button[aria-current="page"] .ic{background:var(--sel);color:var(--sel-t)}
 
+/* ---------- Inicio v6: panel por banco ---------- */
+.etq{display:inline-flex;align-items:center;font-size:10.5px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;padding:1px 6px;border-radius:6px;vertical-align:1px;white-space:nowrap;background:var(--hoja-2);color:var(--tinta-3)}
+.etq.real{background:var(--bien-suave);color:var(--bien)} .etq.prev{background:var(--oro-suave);color:var(--oro)} .etq.sin{background:var(--critico-suave);color:var(--critico)}
+.etq.real-o{background:rgba(255,255,255,.14);color:#c9f2dc}
+.heroe.panel{gap:14px}
+.h-barra{display:flex;height:8px;border-radius:6px;overflow:hidden;gap:2px;background:rgba(255,255,255,.1)}
+.h-barra i{display:block;background:var(--b-claro)}
+.h-bancos{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.hb{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid var(--marca-raya);background:rgba(255,255,255,.07);border-radius:14px;padding:10px 12px;color:#fff;cursor:pointer;font:inherit;text-align:left;min-width:0}
+.hb:hover{background:rgba(255,255,255,.13)} .hb span{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700} .hb .pb{background:var(--b-claro);width:10px;height:10px} .hb b{font-size:17px;font-weight:800}
+.h-libre{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid var(--marca-raya);padding-top:12px}
+.h-libre span{display:flex;flex-direction:column;font-size:12px;color:var(--marca-t2);gap:2px} .h-libre b{font-size:18px;color:#fff;font-weight:800} .h-libre b.rojo{color:#ffb3aa}
+.bancos-grid{display:grid;gap:12px}
+.bcard{background:var(--hoja);border:1px solid var(--raya-2);border-top:4px solid var(--b);border-radius:var(--radio);padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0;box-shadow:var(--sombra)}
+.bc-cab{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.bc-nom{display:flex;align-items:center;gap:8px;font-weight:800;font-size:16px;flex-wrap:wrap} .bc-nom .pb{width:11px;height:11px} .bc-nom small{font-weight:600;font-size:12px;color:var(--tinta-3);width:100%;padding-left:19px;margin-top:-4px}
+.bc-est{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;padding:3px 10px;border-radius:20px;background:var(--bien-suave);color:var(--bien);white-space:nowrap}
+.bc-est i{width:7px;height:7px;border-radius:50%;background:currentColor} .bc-est.malo{background:var(--critico-suave);color:var(--critico)} .bc-est.neutro{background:var(--hoja-2);color:var(--tinta-3)}
+.bc-saldo{font-size:clamp(30px,8vw,38px);font-weight:800;letter-spacing:-.03em;line-height:1}
+.bc-meta{font-size:12px;color:var(--tinta-3);display:flex;gap:6px;align-items:center;margin-top:-4px}
+.bc-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.bc-kpis div{background:var(--hoja-2);border-radius:12px;padding:9px 11px;display:flex;flex-direction:column;min-width:0}
+.bc-kpis small{font-size:11px;font-weight:700;color:var(--tinta-3)} .bc-kpis b{font-size:17px;font-weight:800;line-height:1.3} .bc-kpis span{font-size:11px;color:var(--tinta-3)}
+.bc-aviso{margin:0;font-size:13px;color:var(--critico);background:var(--critico-suave);border-radius:10px;padding:8px 10px}
+.bc-filas{list-style:none;margin:0;padding:0}
+.bc-filas li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;padding:8px 0;border-bottom:1px solid var(--raya-2);align-items:center}
+.bc-filas li:last-child{border-bottom:0}
+.bf-n{font-size:14px;font-weight:700;display:flex;flex-direction:column;min-width:0} .bf-n small{font-size:12px;font-weight:500;color:var(--tinta-3);overflow-wrap:anywhere}
+.bf-v{font-weight:800;font-size:15px;text-align:right;white-space:nowrap}
+.bc-filas li .etq{grid-column:2;justify-self:end;margin-top:2px}
+.bc-sec{border-top:1px solid var(--raya-2);padding-top:8px}
+.bc-sec h4{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--tinta-2);display:flex;align-items:center;gap:6px;margin:0 0 2px}
+.bc-sec h4 svg{width:15px;height:15px}
+.bc-vacio{font-size:13px;color:var(--tinta-3);margin:4px 0 0}
+.bc-ver{align-self:flex-start;border:0;background:var(--b-suave);color:var(--b);font:inherit;font-size:13px;font-weight:800;border-radius:10px;padding:7px 12px;cursor:pointer}
+.tabla-suma{display:grid;font-size:14px}
+.ts-f{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:6px;padding:9px 0;border-bottom:1px solid var(--raya-2);align-items:center}
+.ts-f:last-child{border-bottom:0}
+.ts-f > span{text-align:right;font-weight:700;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;min-width:0} .ts-f > span:first-child{text-align:left;align-items:flex-start;font-weight:600;color:var(--tinta-2);display:block}
+.ts-f small{font-size:11px;color:var(--tinta-3);font-weight:600}
+.ts-cab > span{font-size:12px;font-weight:800;color:var(--tinta-2);flex-direction:row;justify-content:flex-end;gap:5px;align-items:center}
+.ts-tot{font-weight:800!important;color:var(--tinta)!important}
+.ts-f > .ts-tot{background:var(--hoja-2);border-radius:8px;padding:3px 6px}
+.cifras.tres-c{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:480px){ .cifras.tres-c{grid-template-columns:1fr 1fr} .cifras.tres-c > :first-child{grid-column:1 / -1} .ts-f{font-size:12.5px;gap:4px;grid-template-columns:minmax(0,1fr) repeat(3,auto)} .ts-f > span:first-child{white-space:normal} .ts-f > .ts-tot{padding:3px 4px} }
+@media (min-width:760px){ .bancos-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px} .bc-kpis{grid-template-columns:repeat(4,minmax(0,1fr))} .bancos-grid .bc-kpis{grid-template-columns:repeat(2,minmax(0,1fr))} }
+
 @media (max-width:480px){ .frescura{display:none} .frescura.vieja{display:block;font-size:11px;padding:3px 8px}
   .bancos button{grid-template-columns:repeat(3,minmax(0,1fr))} .bancos .bn{grid-column:1 / -1} .bancos .bk{align-items:flex-start} .bancos .bvacio{grid-column:1 / -1;text-align:left}
   table{font-size:13px} th,td{padding:7px 4px} }
@@ -479,7 +527,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
   function arrancar(datos){
     window.DATOS = datos;
     document.getElementById("bloqueo").hidden = true;
-    const s = document.createElement("script"); s.src = "app.js?v=da4a1ae46a"; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "app.js?v=b7bd8edbab"; document.body.appendChild(s);
   }
   const msg = t => { document.getElementById("bloqueo-msg").textContent = t; };
   (async () => {
