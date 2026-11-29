@@ -46,6 +46,7 @@ const ICO = {
   liquidez: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  patrimonio: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H19a1 1 0 0 1 1 1v3"/><path d="M3 7.5V18a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-9H5.5A2.5 2.5 0 0 1 3 7.5z"/><circle cx="16.5" cy="14.5" r="1.3"/>',
   tarjeta: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
   casa: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
 };
@@ -179,7 +180,7 @@ function eventosDe(c, fin){
     if (f.activo === false || !es(f)) continue;
     for (const d of ocurrencias(f.dia, f.meses, desde, fin)){
       // Si ese mes ya está cobrado o cargado en el extracto (p. ej. el día 1 cae en domingo y entra antes), no se vuelve a contar
-      if (yaEnExtracto(f, d, c)) continue;
+      if (yaEnExtracto(f, d, c) || (f.desde && d < leer(f.desde))) continue;   // «desde»: primer día en que cuenta
       const imp = cuotaEn(f, d), nota = f.nota || "";
       if (imp == null) ev.push({fecha: d, concepto: f.nombre, importe: null, certeza: "sin_importe", clase: f.tipo, nota, origen: "fijo", id: f.id});
       else ev.push({fecha: d, concepto: f.nombre, importe: f.tipo === "ingreso" ? imp : -imp, certeza: f.certeza, clase: f.tipo, nota, origen: "fijo", id: f.id});
@@ -350,8 +351,9 @@ function datosQueFaltan(){
 function posicionLiquida(){
   const partes = CUENTAS.map(c => ({id: c.id, n: c.nombre, v: c.saldo, d: origenTxt(c), ic: "banco", c}));
   for (const b of C.bienes) if (b.liquido) partes.push({id: b.id, n: b.nombre, v: b.valor, d: b.nota || "", ic: b.id === "efectivo" ? "liquidez" : "escudo"});
-  const inv = C.inversiones || [];
-  if (inv.length) for (const i of inv) partes.push({id: i.id, n: i.nombre, v: i.valor, d: i.nota || "", ic: "inversiones"});
+  const inv = C.inversiones || [], K = D.cartera, vk = K && K.totales ? K.totales.valor_total_eur || 0 : 0;
+  if (vk) partes.push({id: "cartera", n: "Fondos y acciones", v: vk, d: "Valoración del " + corta(leer(K.fecha_valoracion)) + " (cartera de inversiones)", ic: "inversiones"});
+  else if (inv.length) for (const i of inv) partes.push({id: i.id, n: i.nombre, v: i.valor, d: i.nota || "", ic: "inversiones"});
   else partes.push({id: "inv", n: "Fondos y acciones", v: 0, d: "Aún no tienes", ic: "inversiones"});
   const enCuentas = r2(CON_SALDO.reduce((a, c) => a + c.saldo, 0));
   const total = r2(partes.filter(x => x.v != null).reduce((a, x) => a + x.v, 0));
@@ -703,10 +705,8 @@ function listaFijos(sel, largo){
    Arriba se elige «Todas» o un banco (SEL). Lo que es del dinero en cuentas (saldo, movimientos, previsión, resultado
    del mes) cambia con esa elección. Lo que es de todo tu dinero (patrimonio, deudas, colchón, endeudamiento) solo sale en «Todas».
    ========================================================= */
-// INICIO (v7, 28/11/2026): panel de un vistazo. Consenso de la revisión con varias IA y de apps como Monarch, Copilot,
-// Simplifi, PocketGuard, Revolut y Fintonic: primero ¿llego?, luego cuánto tengo y dónde, cada banco por separado
-// (saldo, gráfico de saldo previsto, entra/sale, libre para gastar, y al desplegar: próximos pagos, tarjetas y préstamos),
-// la suma de los dos y los próximos pagos por semanas. Cada pago se toca y abre su ficha.
+// INICIO (v8, 29/11/2026, congreso): cada dato en un solo sitio. Inicio = ¿llego? + ahorro total + una tarjeta compacta por banco
+// + lo próximo. La suma banco a banco y todos los pagos están en Futuro; deudas, tarjetas, colchón y fondos, en Patrimonio.
 // Todo sale de prevision(): solo importes exactos o último real. Lo que no tiene importe se enseña como «¿?» y no se resta.
 const HZ = () => [30, 60, 90, 180].includes(ESTADO.horizonte) ? ESTADO.horizonte : 60;
 const etq = (t, cls) => `<span class="etq ${cls || ""}">${t}</span>`;
@@ -719,8 +719,14 @@ function veredictoPanel(sel, H){
   const T = tensiones(H, sel), p = prevision(H, null, sel), una = sel !== "todas" ? cuentaDe(sel) : null;
   const caja = (cls, ic, t, x, dia) => `<button type="button" class="verd ${cls}" ${dia ? `data-irdia="${dia}"` : "data-ir=\"futuro\""}><span class="verd-ic" aria-hidden="true">${ic}</span><span class="verd-t"><b>${t}</b><span>${x}</span></span><span class="verd-ir" aria-hidden="true">›</span></button>`;
   if (!p.min) return caja("neutro", "?", "Falta el saldo", una ? `Sin el saldo de ${esc(una.nombre)} no se puede saber si llega.` : "Sin saldo no se puede saber si llegas.");
+  if (T.length && T.every(x => x.cubierto)){
+    // Un banco se queda corto, pero el otro lo cubre con un traspaso: es un aviso de qué hacer, no un «no llegas»
+    const t = T[0], s = t.s, ay = t.ayudas.find(a => a.cubre) || t.ayudas.find(a => a.margen > 0);
+    return caja("justo", "↔", `Pasa dinero a ${esc(t.c.nombre)} antes del ${larga(s.limite <= HOY ? HOY : s.limite)}`,
+      `Sola se queda en negativo el ${corta(s.primero.fecha)} («${esc(s.primero.concepto)}»). Pasa al menos <b class="num">${eur(s.faltaPrimerDia)}</b>${ay ? ` desde ${esc(ay.c.nombre)}` : ""}${s.total > s.faltaPrimerDia + 0.005 ? `; para llegar al ${corta(t.p.fin)} sin bajar de 0 hacen falta <b class="num">${eur(s.total)}</b>` : ""}.${ay && ay.min != null ? ` A ${esc(ay.c.nombre)} le quedarían ${eur(r2(ay.min - s.total))} en su día más justo.` : ""} El traspaso lo decides tú.`, iso(s.primero.fecha));
+  }
   if (T.length){
-    const t = T[0], s = t.s, ay = t.ayudas.find(a => a.cubre);
+    const t = T.find(x => !x.cubierto) || T[0], s = t.s, ay = t.ayudas.find(a => a.cubre);
     const otra = ay ? ` Puedes pasarlos desde ${esc(ay.c.nombre)}.` : t.ayudas.length ? ` ${esc(t.ayudas.map(a => a.c.nombre).join(" y "))} no tiene margen para cubrirlo.` : "";
     const todo = s.total > s.falta + 0.005 ? ` Para llegar al ${corta(t.p.fin)} hacen falta ${eur(s.total)}.` : "";
     return caja("malo", "!", `${MULTI ? esc(t.c.nombre) + " se queda" : "Te quedas"} en negativo el ${larga(s.primero.fecha)}`,
@@ -760,6 +766,7 @@ function resumenBanco(c, H){
   const deudas = C.deudas.filter(d => d.cuenta === c.id).map(d => ({...d, viva: pendienteDe(d)}));
   const t = p ? tensiones(H, c.id)[0] || null : null;
   const estado = !p ? {cls: "neutro", t: "Falta el saldo"}
+    : t && t.cubierto ? {cls: "justo", t: "Traspaso antes del " + corta(t.s.limite <= HOY ? HOY : t.s.limite)}
     : t ? {cls: "malo", t: "Negativo el " + corta(t.s.primero.fecha)}
     : p.min && p.min.saldo < 0 ? {cls: "malo", t: "Negativo el " + corta(p.min.fecha)}
     : {cls: "bueno", t: "Llega al " + corta(p.fin)};
@@ -768,74 +775,40 @@ function resumenBanco(c, H){
 const valPrev = v => v == null ? "¿?" : `<span class="${v < 0 ? "mal" : ""}">${eur(v)}</span>`;
 const fila = (n, v, e, d) => `<li><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span>${e || ""}</li>`;
 
-// 2) Un banco: lo esencial siempre a la vista; pagos, tarjetas y préstamos al desplegar
-function tarjetaBanco(r, solo){
-  const {c, p} = r, abierta = solo || (ESTADO.abiertas[c.id] ?? !!r.t);
+// 2) Un banco, compacto (v8): saldo, gráfico del saldo previsto, próximo movimiento y margen. Cada dato del banco solo aquí.
+// Los pagos completos están en Futuro; las tarjetas y deudas de cada banco, en Patrimonio.
+function tarjetaBanco(r){
+  const {c, p} = r, m = p ? p.min : null;
+  const prox = r.lista.find(e => e.importe == null || e.importe !== 0) || r.siguiente;
   let h = `<article class="bcard ${c.cls}">
     <header class="bc-cab"><span class="bc-nom"><span class="bc-logo" aria-hidden="true">${esc((c.nombre.includes(" ") ? c.nombre.split(" ").map(w => w[0]).join("") : c.nombre).slice(0, 2).toUpperCase())}</span><span>${esc(c.nombre)}<small>${esc(c.entidad || "")}</small></span></span><span class="bc-est ${r.estado.cls}"><i></i>${r.estado.t}</span></header>
     <div class="bc-saldo num">${eurS(c.saldo)}</div>
     <div class="bc-meta">${c.saldo == null ? ETQ_SIN : ETQ_REAL}<span>${esc(origenTxt(c))}</span></div>`;
   if (p){
-    const m = p.min, libre = m ? r2(Math.max(0, m.saldo)) : null;
     h += `<div class="bc-graf">${chispa(p)}<div class="bc-graf-pie"><span>Hoy</span><span>${m && m.saldo !== p.s0 ? `Lo más bajo <b class="num ${m.saldo < 0 ? "mal" : ""}">${eur(m.saldo)}</b> el ${corta(m.fecha)}` : "No baja"}</span><span>${corta(p.fin)}</span></div></div>
-    <div class="bc-kpis">
-      <div><small>Entra</small><b class="num positivo">${eur(r.entra, true)}</b></div>
-      <div><small>Sale</small><b class="num">${eur(-r.sale, true)}</b></div>
-      <div><small>Libre para gastar</small><b class="num ${m && m.saldo < 0 ? "mal" : ""}">${libre == null ? "¿?" : eur(libre)}</b></div>
-    </div>
-    <p class="bc-nota">${HZ()} días · ${ETQ_PREV} con importes exactos${r.sin.length ? ` · ${plural(r.sin.length, "importe ¿? sin contar", "importes ¿? sin contar")}` : ""}</p>`;
+    <ul class="bc-filas">
+      ${prox ? `<li data-ev="${EVS.push(prox) - 1}" tabindex="0" role="button" class="tap-f"><span class="bf-n">Próximo movimiento<small>${corta(prox.fecha)} · ${esc(cap(prox.concepto))}</small></span><span class="bf-v num ${prox.importe > 0 ? "positivo" : ""}">${prox.importe == null ? "¿?" : eur(prox.importe, true)}</span>${prox.importe == null ? ETQ_SIN : ""}</li>`
+        : fila("Próximo movimiento", "—", "", "Nada previsto")}
+      ${m ? fila(`Margen hasta el ${corta(p.fin)}`, `<span class="${m.saldo < 0 ? "mal" : "bien"}">${eur(Math.max(0, m.saldo))}</span>`, "", m.saldo < 0 ? `faltan ${eur(-m.saldo)} el ${corta(m.fecha)}` : "lo que puedes gastar sin bajar de 0") : ""}
+    </ul>`;
   }
-  // Desplegable: próximos pagos de este banco, tarjetas y préstamos
-  let mas = `<div class="bc-sec"><h4>${icono("futuro")}Próximos movimientos</h4>`;
-  if (r.lista.length) mas += `<ul class="movs mini">${r.lista.slice(0, 5).map(e => tocable(filaMov(e, true, false), e)).join("")}</ul>${r.lista.length > 5 ? `<button class="enlace" type="button" data-cuenta="${esc(c.id)}">Ver los ${r.lista.length}</button>` : ""}`;
-  else if (r.siguiente) mas += `<ul class="movs mini">${tocable(filaMov(r.siguiente, false, false), r.siguiente)}</ul><p class="bc-vacio">Nada en ${HZ()} días; este es el siguiente.</p>`;
-  else mas += `<p class="bc-vacio">Nada previsto.</p>`;
-  mas += `</div><div class="bc-sec"><h4>${icono("tarjeta")}Tarjetas de crédito</h4>`;
-  if (!r.tieneTj) mas += `<p class="bc-vacio">No tienes tarjetas de crédito en ${esc(c.nombre)}.</p>`;
-  else {
-    mas += `<ul class="bc-filas">${r.tj.map(e => fila("Cargo del " + corta(e.fecha), e.importe == null ? "¿?" : eur(e.importe, true), e.importe == null ? ETQ_SIN : ETQ_REAL, e.importe == null ? "se sabrá con la liquidación" : "liquidación ya emitida")).join("")}`;
-    for (const d of r.deudas.filter(d => /tarjeta/i.test(d.id + " " + d.nombre))) mas += fila("Compras aplazadas pendientes", eur(d.viva), ETQ_REAL, d.a_fecha ? "a " + corta(leer(d.a_fecha)) + " · se paga en cuotas con cada liquidación" : "");
-    mas += `</ul>`;
-  }
-  mas += `</div>`;
-  const otras = r.deudas.filter(d => !/tarjeta/i.test(d.id + " " + d.nombre));
-  if (otras.length) mas += `<div class="bc-sec"><h4>${icono("casa")}Préstamos</h4><ul class="bc-filas">${otras.map(d => fila(esc(d.nombre), eur(d.viva), ETQ_REAL, "capital pendiente")).join("")}</ul></div>`;
-  const resumenMas = [r.lista.length ? (r.pagos.length ? plural(r.pagos.length, "pago", "pagos") : plural(r.lista.length, "movimiento", "movimientos")) : r.siguiente ? "el siguiente movimiento" : "", r.tieneTj ? "tarjetas" : "", otras.length ? "préstamos" : ""].filter(Boolean).join(" · ") || "detalle";
-  h += solo ? mas : `<details class="bc-mas" data-det="${esc(c.id)}" ${abierta ? "open" : ""}><summary><span>Ver ${resumenMas}</span><span class="chev" aria-hidden="true">⌄</span></summary>${mas}</details>`;
+  if (MULTI) h += `<button class="bc-ver" type="button" data-verbanco="${esc(c.id)}">Ver los pagos de ${esc(c.nombre)} →</button>`;
   return h + `</article>`;
 }
 
-// 3) La suma: cada banco y el total, en las tres cifras que importan
+// 3) La suma, en Futuro: lo que entra y sale de cada banco y cómo acaba cada uno (el saldo de hoy está en Inicio)
 function tablaSuma(R, H){
   const pt = prevision(H, null, "todas"), conS = R.filter(r => r.p);
   const col = (r, f) => r.p ? f(r) : "¿?";
   const filas = [
-    ["Saldo hoy", ETQ_REAL, r => eur(r.c.saldo), `<b>${eur(r2(conS.reduce((a, r) => a + r.c.saldo, 0)))}</b>`],
+    ["Entra", ETQ_PREV, r => `<span class="positivo">${eur(r.entra, true)}</span>`, `<span class="positivo">${eur(r2(conS.reduce((a, r) => a + r.entra, 0)), true)}</span>`],
+    ["Sale", ETQ_PREV, r => eur(-r.sale, true), eur(-r2(conS.reduce((a, r) => a + r.sale, 0)), true)],
     [`Saldo el ${corta(pt.fin)}`, ETQ_PREV, r => valPrev(r.p.final), valPrev(pt.final)],
     ["Día más justo", ETQ_PREV, r => r.p.min ? `${valPrev(r.p.min.saldo)}<small>${corta(r.p.min.fecha)}</small>` : "¿?", pt.min ? `${valPrev(pt.min.saldo)}<small>${corta(pt.min.fecha)}</small>` : "¿?"]];
-  return `<section class="bloque suma"><h3>Caja a caja y en total</h3>
+  return `<section class="bloque suma"><h3>Banco a banco y en total · ${H} días</h3>
     <div class="tabla-suma" role="table"><div class="ts-f ts-cab" role="row"><span role="columnheader"></span>${R.map(r => `<span role="columnheader" class="${r.c.cls}"><span class="pb"></span>${esc(r.c.nombre)}</span>`).join("")}<span role="columnheader" class="ts-tot">Total</span></div>
     ${filas.map(([n, e, f, t]) => `<div class="ts-f" role="row"><span role="rowheader">${n}<br>${e}</span>${R.map(r => `<span class="num" role="cell">${col(r, f)}</span>`).join("")}<span class="num ts-tot" role="cell">${t}</span></div>`).join("")}</div>
-    ${pt.sin.length ? `<p class="nota">Sin restar (no tienen importe): ${esc(pt.sin.map(e => e.concepto + " " + corta(e.fecha)).join(" · "))}.</p>` : ""}</section>`;
-}
-
-// 4) Próximos movimientos agrupados por semana, con lo que sale de cada banco
-const lunes = d => { const r = new Date(d); r.setDate(r.getDate() - ((r.getDay() + 6) % 7)); return r; };
-function listaProximos(p, todas){
-  const ev = p.ev.filter(e => e.certeza !== "aviso" && !e.neutro);
-  if (!ev.length) return `<p class="sub">Nada previsto.</p>`;
-  const tope = ESTADO.verTodos ? Infinity : 10, hoyL = +lunes(HOY > BASE ? HOY : BASE);
-  const grupos = []; for (const e of ev){ const k = +lunes(e.fecha); let g = grupos[grupos.length - 1]; if (!g || g.k !== k){ g = {k, ev: []}; grupos.push(g); } g.ev.push(e); }
-  let h = "", n = 0;
-  for (const g of grupos){
-    if (n >= tope) break;
-    const sem = Math.round((g.k - hoyL) / (7 * 86400000)), nom = sem <= 0 ? "Esta semana" : sem === 1 ? "La semana que viene" : "Semana del " + corta(new Date(g.k));
-    const sub = (todas && MULTI ? CUENTAS : []).map(c => { const s = r2(g.ev.filter(e => e.cuenta === c.id && e.importe < 0).reduce((a, e) => a + e.importe, 0)); return s ? `<span class="chip-b ${c.cls}"><span class="pb"></span>${eur(s)}</span>` : ""; }).join("");
-    const salen = r2(g.ev.filter(e => e.importe < 0).reduce((a, e) => a + e.importe, 0));
-    h += `<li class="sem-sep"><span>${nom}</span><span class="sem-tot">${sub || (salen ? `<span class="num">${eur(salen)}</span>` : "")}</span></li>`;
-    for (const e of g.ev){ if (n++ >= tope) break; h += tocable(filaMov(e, !todas || !MULTI, MULTI && todas), e); }
-  }
-  return `<ul class="movs">${h}</ul>${ev.length > tope ? `<button class="enlace mas-b" type="button" data-vertodos>Ver los ${ev.length}</button>` : ""}`;
+    <p class="nota">Un traspaso entre tus cuentas no cambia el total.${pt.sin.length ? ` Sin restar (no tienen importe): ${esc(pt.sin.map(e => e.concepto + " " + corta(e.fecha)).join(" · "))}.` : ""}</p></section>`;
 }
 
 // Ficha de un movimiento previsto (al tocarlo)
@@ -857,47 +830,104 @@ function hojaEvento(e){
 }
 
 function vistaInicio(el){
-  EVS = [];
   const sel = SEL(), todas = sel === "todas", H = HZ();
-  const fm = fijosMensuales(sel), dif = r2(fm.ing - fm.gas);
-  const p = prevision(H, null, sel);
-  const sinFecha = C.pendientes.filter(x => !x.fecha && enSel(x, sel)).map(x => x.nombre.replace(/ \(.*\)$/, ""));
-  const P = patrimonio(), L = P.liq, enCuentas = L.enCuentas;
+  const p = prevision(H, null, sel), L = posicionLiquida(), enCuentas = L.enCuentas;
   const R = selCuentas(sel).map(c => resumenBanco(c, H));
-  let h = `<div class="panel-hor"><span>Mirando a</span>${selectorHorizonte()}</div>`;
-  h += veredictoPanel(sel, H);
+  let h = veredictoPanel(sel, H);
   if (todas){
     const libre = r2(enCuentas - L.comprometido), colchon = COLCHON_BASE(), fr = colchon ? Math.max(0, Math.min(1, libre / colchon)) : 0;
     const pos = CON_SALDO.filter(q => q.saldo > 0);
     h += `<div class="heroe b-neutro panel">
       <div class="n">Ahorro total en tus cuentas ${etq("Real", "real-o")}</div>
       <div class="grande num">${eur(enCuentas)}</div>
-      ${MULTI ? `<div class="h-barra" aria-hidden="true">${pos.length ? pos.map(q => `<i class="${q.cls}" style="flex:${q.saldo}"></i>`).join("") : ""}</div>
-      <div class="h-leyenda">${CUENTAS.map(q => `<button type="button" class="${q.cls}" data-cuenta="${esc(q.id)}"><span class="hl-n"><span class="pb"></span>${esc(q.nombre)}<small>${q.saldo != null && enCuentas > 0 ? Math.round(q.saldo / enCuentas * 100) + " %" : ""}</small></span><b class="num">${eurS(q.saldo)}</b></button>`).join("")}</div>` : ""}
+      ${MULTI ? `<div class="h-barra" aria-hidden="true">${pos.map(q => `<i class="${q.cls}" style="flex:${q.saldo}"></i>`).join("")}</div>
+      <div class="h-reparto">${CUENTAS.map(q => `<span class="${q.cls}"><span class="pb"></span>${esc(q.nombre)} <b>${q.saldo != null && enCuentas > 0 ? Math.round(q.saldo / enCuentas * 100) + " %" : q.saldo == null ? "¿?" : "0 %"}</b></span>`).join("")}</div>` : ""}
       <div class="h-libre">
-        <span>Reservado para pagos ya comprometidos<b class="num">${eur(-L.comprometido)}</b></span>
-        <span>Libre de verdad<b class="num ${libre < 0 ? "rojo" : ""}">${eur(libre)}</b></span>
+        <span>Reservado para pagos comprometidos<b class="num">${eur(-L.comprometido)}</b></span>
+        <span>Libre hoy, sin lo reservado<b class="num ${libre < 0 ? "rojo" : ""}">${eur(libre)}</b></span>
       </div>
       <div class="h-colchon"><span>Colchón base: ${eur(Math.max(0, libre))} de ${eur(colchon)}</span><b>${Math.round(fr * 100)} %</b><i style="--f:${(fr * 100).toFixed(1)}%"></i></div>
     </div>`;
-    h += `<h2 class="sec-t">Tus bancos, uno a uno</h2><div class="bancos-grid">${R.map(r => tarjetaBanco(r)).join("")}</div>`;
-    if (MULTI) h += tablaSuma(R, H);
+    h += `<div class="bancos-grid">${R.map(r => tarjetaBanco(r)).join("")}</div>`;
   } else {
-    h += tarjetaBanco(R[0], true);
+    h += tarjetaBanco(R[0]);
   }
-  h += `<div class="bloque"><h3>Próximos ${H} días <button class="enlace" type="button" data-ir="futuro">Calendario</button></h3>${listaProximos(p, todas)}
-    ${sinFecha.length ? `<p class="nota">Sin fecha todavía (no entran en la previsión): ${esc(sinFecha.join(" · "))}</p>` : ""}</div>`;
-  if (todas) h += `<div class="cifras dos-c">
-      <button class="tile" type="button" data-ir="futuro"><div class="n">Lo fijo cada mes</div><div class="v num ${dif < 0 ? "mal" : "bien"}">${eur(dif, true)}</div><div class="d">${dif < 0 ? "sale más de lo que entra" : "entra más de lo que sale"}${hayNomina() ? "" : " · aún sin nómina fija"}</div></button>
-      <div class="tile"><div class="n">Patrimonio neto</div><div class="v num ${P.neto < 0 ? "mal" : ""}">${eur(P.neto)}</div><div class="d">tienes ${eur0(P.activos)} · debes ${eur0(P.pasivos)}</div></div>
-    </div>
-    <details class="metodo"><summary>Lo que tienes y lo que debes</summary><ul class="lista">
-      ${L.partes.filter(x => x.v != null).map(x => `<li><span class="nom">${x.c ? punto(x.c) + " " : ""}${esc(x.n)}</span><span class="val num">${eur(x.v)}</span></li>`).join("")}
-      ${P.inm.map(b => `<li><span class="nom">${esc(b.nombre)}</span><span class="val num">${eur(b.valor)}</span></li>`).join("")}
-      ${L.comprometido ? `<li><span class="nom">Pagos comprometidos</span><span class="val num">${eur(-L.comprometido)}</span></li>` : ""}
-      ${P.deudas.map(d => `<li><span class="nom">${d.cuenta ? punto(cuentaDe(d.cuenta)) + " " : ""}${esc(d.nombre)}</span><span class="val num">${eur(-d.viva)}</span></li>`).join("")}
-      <li><span class="nom"><b>Patrimonio neto</b></span><span class="val num ${P.neto < 0 ? "mal" : ""}"><b>${eur(P.neto)}</b></span></li></ul></details>`;
-  h += `<p class="leyenda-etq">${ETQ_REAL} sale del extracto o de un documento · ${ETQ_PREV} calculado solo con importes exactos o el último real · ${ETQ_SIN} aún no se sabe y no se resta. Toca un pago para ver su ficha.</p>`;
+  const prox = p.ev.filter(e => e.certeza !== "aviso" && !e.neutro).slice(0, 4);
+  h += `<div class="bloque"><h3>Lo próximo <button class="enlace" type="button" data-ir="futuro">Todo en Futuro</button></h3>${prox.length ? `<ul class="movs">${prox.map(e => tocable(filaMov(e, !todas || !MULTI, MULTI && todas), e)).join("")}</ul>` : `<p class="sub">Nada previsto en ${H} días.</p>`}</div>
+    <p class="leyenda-etq">${ETQ_REAL} extracto o documento · ${ETQ_PREV} solo importes exactos o el último real · ${ETQ_SIN} aún no se sabe y no se resta. Toca un pago para ver su ficha.</p>`;
+  el.innerHTML = h;
+}
+
+// PATRIMONIO (v8): todo tu dinero junto. Lo que tienes, lo que debes en cada banco (deudas, tarjetas y pagos comprometidos),
+// el colchón, los fondos y acciones (de la cartera del agente de inversiones, sin recalcular) y qué hacer con lo que sobra.
+const GRUPO_SIN = {id: "_sin", nombre: "Sin banco (familia)", cls: "b-gris"};
+function bloqueCartera(){
+  const K = D.cartera;
+  if (!K) return `<section class="bloque"><h3>${icono("inversiones")}Fondos y acciones</h3><p class="sub">No encuentro la cartera del agente de inversiones (inversiones/cartera/estado.json). Pídele que la genere con cartera.py.</p></section>`;
+  const t = K.totales || {}, pos = K.posiciones || [], plan = K.plan_mensual || {}, sem = plan.semaforo || "—";
+  const semCls = sem === "rojo" ? "rojo" : sem === "ambar" || sem === "ámbar" ? "oro" : "verde";
+  const fv = K.fecha_valoracion ? corta(leer(K.fecha_valoracion)) + "/" + K.fecha_valoracion.slice(0, 4) : "—";
+  const pesos = K.pesos_largo_plazo || {}, obj = b => pesos[b] && pesos[b].peso_objetivo != null ? Math.round(pesos[b].peso_objetivo * 100) : null;
+  const barraObj = `<div class="obj"><div class="obj-t"><span>Objetivo de tu política</span><span>Núcleo ${obj("nucleo") ?? "—"} % · Satélite ${obj("satelite") ?? "—"} %</span></div><div class="obj-b"><i style="flex:${obj("nucleo") || 85}"></i><i class="sat" style="flex:${obj("satelite") || 15}"></i></div>
+    ${pos.length ? `<div class="obj-t"><span>Ahora</span><span>${["nucleo", "satelite"].map(b => pesos[b] && pesos[b].peso_actual != null ? `${b === "nucleo" ? "Núcleo" : "Satélite"} ${Math.round(pesos[b].peso_actual * 100)} %${pesos[b].fuera_de_banda ? " ⚠ fuera de banda" : ""}` : "").filter(Boolean).join(" · ") || "—"}</span></div>` : ""}</div>`;
+  let h = `<section class="bloque cartera"><h3><span>${icono("inversiones")}Fondos y acciones</span><span class="chip ${semCls}">Semáforo ${esc(sem)}</span></h3>`;
+  if (!pos.length){
+    h += `<div class="vacio-inv"><b class="num">${eur(t.valor_total_eur || 0)}</b><span>Aún no tienes fondos ni acciones.</span><p>${esc(plan.nota || "")} Cuando compres, pásale el justificante del bróker al agente de inversiones: aquí verás lo invertido, lo que vale, lo que ganas o pierdes (€ y %), la rentabilidad anual (TIR) y el reparto frente a tu objetivo.</p></div>${barraObj}`;
+  } else {
+    const coste = r2(pos.reduce((a, x) => a + (x.coste_eur || 0), 0)), valorados = pos.every(x => x.valor_eur != null);
+    const valor = t.valor_total_eur || 0, gan = valorados ? r2(valor - coste) : null, pct = gan != null && coste ? gan / coste * 100 : null;
+    const tir = (K.rentabilidad_tir_anual || {}).largo_plazo;
+    h += `<div class="cifras cart">
+        <div class="tile"><div class="n">Invertido ${ETQ_REAL}</div><div class="v num">${eur(coste)}</div><div class="d">lo que pagaste, con comisiones</div></div>
+        <div class="tile"><div class="n">Vale hoy ${ETQ_REAL}</div><div class="v num">${eur(valor)}</div><div class="d">valoración del ${fv}</div></div>
+        <div class="tile"><div class="n">Ganas o pierdes</div><div class="v num ${gan < 0 ? "mal" : "bien"}">${gan == null ? "¿?" : eur(gan, true)}</div><div class="d">${pct == null ? "falta algún precio" : pct.toFixed(2).replace(".", ",") + " % sobre lo invertido"}</div></div>
+        <div class="tile"><div class="n">Rentabilidad anual (TIR)</div><div class="v num">${tir == null ? "—" : (tir * 100).toFixed(2).replace(".", ",") + " %"}</div><div class="d">con menos de un año no es comparable</div></div>
+      </div>
+      <ul class="movs">${pos.map(x => `<li class="mov ${x.plusvalia_latente_eur < 0 ? "gas" : "ing"}"><span class="mi" aria-hidden="true">${icono("inversiones")}</span><span class="mc"><span class="mn">${esc(x.nombre)}</span><span class="ms">${esc(x.bloque || "")} · ${String(x.participaciones).replace(".", ",")} part. · invertido ${eur(x.coste_eur)}${x.fecha_precio ? " · precio del " + corta(leer(x.fecha_precio)) : ""}</span></span>
+        <span class="mv"><b class="num">${x.valor_eur == null ? "¿?" : eur(x.valor_eur)}</b><span class="num ${x.plusvalia_latente_eur < 0 ? "mal" : ""}">${x.plusvalia_latente_pct == null ? "" : (x.plusvalia_latente_pct * 100).toFixed(2).replace(".", ",") + " %"}</span></span></li>`).join("")}</ul>
+      ${barraObj}
+      ${(K.alertas || []).length ? listaAlertas(K.alertas.map(a => ({nivel: "aviso", texto: a}))) : ""}`;
+  }
+  return h + `<p class="nota">Datos reales de la cartera del agente de inversiones (cartera.py), sin recalcular. Aquí no hay previsiones de mercado: la app solo enseña lo que tienes.</p></section>`;
+}
+function vistaPatrimonio(el){
+  const P = patrimonio(), L = P.liq, colchon = COLCHON_BASE(), libre = r2(L.enCuentas - L.comprometido), fr = colchon ? Math.max(0, Math.min(1, libre / colchon)) : 0;
+  const deudaDeBanco = id => P.deudas.filter(d => (d.cuenta || "_sin") === id);
+  const comprometidos = id => C.pendientes.filter(x => x.importe != null && x.clase !== "cobro" && idCuenta(x) === id);
+  const fila2 = (n, v, d, e, cls) => `<li class="${cls || ""}"><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span>${e || ""}</li>`;
+  let h = `<div class="heroe b-neutro panel">
+      <div class="n">Patrimonio neto</div>
+      <div class="grande num ${P.neto < 0 ? "rojo-h" : ""}">${eur(P.neto)}</div>
+      <div class="h-libre"><span>Tienes<b class="num">${eur(P.activos)}</b></span><span>Debes<b class="num">${eur(P.pasivos)}</b></span></div>
+    </div>`;
+  // Lo que tienes
+  const inv = L.partes.filter(x => !x.c);
+  h += `<section class="bloque"><h3>Lo que tienes</h3><ul class="bc-filas">
+      ${fila2("Dinero en tus cuentas", eur(L.enCuentas), MULTI ? CUENTAS.map(c => c.nombre).join(" + ") + " · cada banco, en Inicio" : "", ETQ_REAL)}
+      ${inv.filter(x => x.v != null).map(x => fila2(esc(x.n), eur(x.v), esc(x.d), x.id === "inv" || x.id === "cartera" ? "" : ETQ_REAL)).join("")}
+      ${P.inm.map(b => fila2(esc(b.nombre), eur(b.valor), esc(b.nota || ""), "")).join("")}
+    </ul></section>`;
+  // Lo que debes, banco a banco
+  const grupos = [...CUENTAS, GRUPO_SIN];
+  h += `<section class="bloque"><h3>Lo que debes, banco a banco</h3>`;
+  for (const g of grupos){
+    const ds = deudaDeBanco(g.id), cs = g.id === "_sin" ? [] : comprometidos(g.id);
+    const T = C.tarjetas, tj = g.id !== "_sin" && T && T.dia_cargo && idCuenta(T) === g.id && cuentaDe(g.id).saldo != null ? prevision(Math.max(HZ(), 60), null, g.id).ev.filter(e => e.origen === "tarjeta") : [];
+    if (!ds.length && !cs.length && !tj.length) continue;
+    const tot = r2(ds.reduce((a, d) => a + d.viva, 0) + cs.reduce((a, x) => a + x.importe, 0));
+    h += `<div class="grupo ${g.cls}"><div class="grupo-cab"><span><span class="pb"></span>${esc(g.nombre)}</span><b class="num">${eur(tot)}</b></div><ul class="bc-filas">
+      ${ds.map(d => fila2(esc(d.nombre), eur(d.viva), esc(d.a_fecha ? "a " + corta(leer(d.a_fecha)) : (d.nota || "").slice(0, 80)), ETQ_REAL)).join("")}
+      ${cs.map(x => { const e = {fecha: x.fecha ? leer(x.fecha) : null}; return fila2(esc(x.nombre), eur(x.importe), x.fecha ? (leer(x.fecha) <= (cuentaDe(idCuenta(x)).base || BASE) ? "vencido, aún sin cargar · reservado" : "el " + corta(e.fecha) + " · reservado") : "sin fecha · reservado", etq(ETQ[x.certeza] || "Exacto", "prev")); }).join("")}
+      ${tj.map(e => fila2("Tarjetas: cargo del " + corta(e.fecha), e.importe == null ? "¿?" : eur(-e.importe), e.importe == null ? "se sabrá con la liquidación · no se suma" : "liquidación emitida · se cobra de la cuenta", e.importe == null ? ETQ_SIN : ETQ_REAL, "tj")).join("")}
+    </ul></div>`;
+  }
+  h += `<p class="nota">El cargo de las tarjetas ya está en la previsión de su banco; aquí se enseña para que veas qué debes a cada entidad. No se suma al total de la deuda: lo aplazado sí.</p></section>`;
+  // Colchón
+  h += `<section class="bloque"><h3>Colchón base</h3><div class="colchon-b"><div class="obj-t"><span>${eur(Math.max(0, libre))} libres de ${eur(colchon)}</span><b>${Math.round(fr * 100)} %</b></div><div class="medidor ${fr >= 1 ? "ok" : fr >= .5 ? "medio" : ""}"><i style="width:${(fr * 100).toFixed(1)}%"></i></div>
+    <p class="nota">${C.reglas.colchon_meses_estable || 3} meses de gastos fijos (${eur(C.reglas.gastos_fijos_mensuales_colchon)} al mes). Libre = lo que hay en tus cuentas menos lo reservado para pagos comprometidos.</p></div></section>`;
+  h += bloqueCartera();
+  const esc6 = escaleraExcedente(prevision(HZ()));
+  h += `<section class="bloque"><h3>Qué hacer con lo que sobra <span class="chip">Por orden</span></h3>${esc6.html}</section>`;
   el.innerHTML = h;
 }
 
@@ -1025,13 +1055,14 @@ function vistaFuturo(el){
   const otras = todas && CON_SALDO.length > 1 ? CON_SALDO.map(q => ({c: q, p: prevision(H, null, q.id)})) : null;
   const colchon = todas || !MULTI, opc = {color: c ? c.col : null, relleno: c ? c.suave : null, otras, colchon};
   let lista = "", mesAnt = "";
-  for (const e of p.ev){ const k = ym(e.fecha); if (k !== mesAnt){ lista += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; } lista += filaMov(e, true, conBanco); }
+  for (const e of p.ev){ const k = ym(e.fecha); if (k !== mesAnt){ lista += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; } lista += tocable(filaMov(e, true, conBanco), e); }
   const pend = C.pendientes.filter(x => enSel(x, sel)), venc = C.vencimientos.filter(x => enSel(x, sel)), fijos = listaFijos(sel, largo);
   const bancoDe = x => conBanco ? punto(cuentaDe(idCuenta(x))) + esc(cuentaDe(idCuenta(x)).nombre) + " · " : "";
   el.innerHTML = `
     <div class="controles"><span class="n tenue">Mirar</span>${selectorHorizonte()}</div>
     ${veredictoPanel(sel, HZ())}
     ${p.min ? `<figure class="grafico"><div class="tit">Saldo previsto${c ? " en " + esc(c.nombre) : ""}</div>${leyendaSaldo(opc)}<div class="hueco"></div></figure>` : vacio(`Falta el saldo de ${esc(c ? c.nombre : "la cuenta")}`, "Dile al agente cuánto hay y a qué fecha, o pásale el extracto, y aquí saldrá la previsión.")}
+    ${todas && MULTI ? tablaSuma(CUENTAS.map(q => resumenBanco(q, H)), H) : ""}
     <div class="fila-tit"><span style="font-weight:800;font-size:18px">Lo que viene</span>${seg("modo", {lista: "Lista", calendario: "Calendario"}, ESTADO.futuro)}</div>
     ${ESTADO.futuro === "calendario" ? htmlCalendario(sel) : `<div class="bloque"><ul class="movs">${lista || `<li class="sub">Nada previsto en ${H} días.</li>`}</ul>
       <p class="nota">Solo resta importes reales. Lo que no tiene cifra sale con «¿?» y no se resta. Si un día cae en fin de semana, pasa al lunes.${conBanco ? " La cifra pequeña es el total de tus cuentas después de cada movimiento." : ""}</p></div>`}
@@ -1056,26 +1087,6 @@ function vistaFuturo(el){
    ========================================================= */
 const enDesarrollo = (t, x) => `<div class="desarrollo"><span class="ic">${icono("herramientas")}</span><div><b>${t}</b><p>${x}</p></div></div>`;
 const proximo = (t, x) => `<div class="proximo"><span class="chip oro">En desarrollo</span><b>${t}</b><p>${x}</p></div>`;
-
-function vistaInversiones(el){
-  const p = prevision(ESTADO.horizonte), fm = fijosMensuales(), meses = resumenMeses(), esc6 = escaleraExcedente(p);
-  const inv = C.inversiones || [], tot = r2(inv.reduce((a, i) => a + (i.valor || 0), 0));
-  el.innerHTML = `
-    ${enDesarrollo("Inversiones · en desarrollo", "Aquí irán tus fondos y acciones, el reparto de lo que ahorras cada mes y un scoring según la volatilidad que quieras asumir. Por ahora, lo que ya se puede calcular con tus datos reales.")}
-    <div class="cifras">
-      <div class="tile"><div class="n">Tu cartera</div><div class="v num">${eur(tot)}</div><div class="d">${inv.length ? plural(inv.length, "producto", "productos") : "Sin fondos ni acciones"}</div></div>
-      <div class="tile"><div class="n">Margen fijo al mes</div><div class="v num">${eur0(r2(fm.ing - fm.gas))}</div><div class="d">Antes de tarjetas y día a día</div></div>
-      ${meses.slice(-2).map(x => `<div class="tile"><div class="n">Ahorro real · ${MESES[+x.k.slice(5) - 1]}${x.completo ? "" : "*"}</div><div class="v num ${x.ahorro < 0 ? "mal" : "bien"}">${eur(x.ahorro, true)}</div><div class="d">Tasa ${tasa(x)}</div></div>`).join("")}
-    </div>
-    <div class="dos">
-      <div class="bloque"><h3>Qué hacer con lo que sobra <span class="chip">Por orden</span></h3>${esc6.html}</div>
-      <div class="pila">
-        ${proximo("Perfil de riesgo", "Cuánta volatilidad aceptas y cuánto quieres destinar cada mes.")}
-        ${proximo("Reparto del ahorro", "Qué parte del ahorro mensual va a colchón, casa e inversión.")}
-        ${proximo("Scoring de inversión", "Una nota para cada fondo o acción según tu perfil.")}
-      </div>
-    </div>`;
-}
 
 function vistaFinanciacion(el){
   const fm = fijosMensuales(), lim = C.reglas.tasa_esfuerzo_max_pct, hip = deudaDe("hipoteca"), piso = C.bienes.find(b => b.id === "piso");
@@ -1322,15 +1333,16 @@ function medidorRatio(r){
 /* =========================================================
    MARCO Y ARRANQUE
    ========================================================= */
-const PRINCIPALES = [["inicio", "Inicio"], ["pasado", "Pasado"], ["futuro", "Futuro"]];
-const HERRAMIENTAS = [["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["inversiones", "Inversiones", "Cartera y reparto del ahorro", true], ["financiacion", "Financiación", "Tasa de esfuerzo y vivienda", true]];
+const PRINCIPALES = [["inicio", "Inicio"], ["futuro", "Futuro"], ["pasado", "Pasado"], ["patrimonio", "Patrimonio"]];
+const CON_BANCO = ["inicio", "futuro", "pasado"];   // pestañas donde se elige banco; Patrimonio y Herramientas miran todo el dinero
+const HERRAMIENTAS = [["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["financiacion", "Financiación", "Tasa de esfuerzo y vivienda", true]];
 const TITULOS = Object.fromEntries([...PRINCIPALES, ...HERRAMIENTAS].map(([k, n]) => [k, n]));
-const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, comprar: vistaComprar, inversiones: vistaInversiones, financiacion: vistaFinanciacion};
+const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion};
 // Direcciones de versiones anteriores, por si hay enlaces guardados
-const ANTIGUAS = {calendario: "futuro", prevision: "futuro", recurrentes: "futuro", movimientos: "pasado", gastos: "pasado", global: "inicio", faltan: "inicio"};
+const ANTIGUAS = {calendario: "futuro", prevision: "futuro", recurrentes: "futuro", movimientos: "pasado", gastos: "pasado", global: "inicio", faltan: "inicio", inversiones: "patrimonio"};
 let ACTUAL = "inicio";
 // La cuenta elegida arriba solo cuenta en Inicio, Pasado y Futuro; las herramientas miran todo el dinero junto
-const SEL = () => MULTI && PRINCIPALES.some(([k]) => k === ACTUAL) ? ESTADO.cuenta : "todas";
+const SEL = () => MULTI && CON_BANCO.includes(ACTUAL) ? ESTADO.cuenta : "todas";
 
 function abrirHoja(titulo, html){
   $("hoja-cont").innerHTML = `<div class="hoja-cab"><h2>${titulo}</h2><button type="button" data-cerrar aria-label="Cerrar">${icono("cerrar")}</button></div>${html}`;
@@ -1373,18 +1385,19 @@ function pintar(){
   $("titulo").textContent = TITULOS[ACTUAL];
   document.title = TITULOS[ACTUAL] + " · Finanzas de Alberto";
   // Selector de banco: «Todas» o una cuenta, cada una con su color
-  const sel = SEL(), nav = $("cuentas-sel"), conSel = MULTI && PRINCIPALES.some(([k]) => k === ACTUAL);
+  const sel = SEL(), nav = $("cuentas-sel"), conSel = MULTI && CON_BANCO.includes(ACTUAL);
   nav.hidden = !conSel;
   nav.innerHTML = conSel ? `<button type="button" class="b-neutro" data-cuenta="todas" aria-pressed="${sel === "todas"}">Todas</button>`
     + CUENTAS.map(c => `<button type="button" class="${c.cls}" data-cuenta="${esc(c.id)}" aria-pressed="${sel === c.id}"><span class="pb"></span>${esc(c.nombre)}</button>`).join("") : "";
   // Muelle: lo que hay en cada cuenta y el total líquido, siempre a la vista
   const L = posicionLiquida();
-  $("liq").hidden = ACTUAL === "inicio";   // en Inicio ya está arriba, en grande
+  $("liq").hidden = true;   // v8: los saldos están en las tarjetas de Inicio; no se repiten en un pie fijo
   $("liq").innerHTML = `<span class="cs">${CUENTAS.map(c => `<span class="banco ${c.cls}"><span class="pb"></span>${esc(c.nombre)} <b class="num">${c.saldo == null ? "¿?" : eur0(c.saldo)}</b></span>`).join("")}</span><span class="tot"><small>Líquido</small><b class="num">${eur(L.total)}</b></span>`;
   const enHerr = HERRAMIENTAS.some(([k]) => k === ACTUAL);
-  $("barra").innerHTML = PRINCIPALES.map(([k, n]) => `<button type="button" data-tab="${k}" aria-current="${k === ACTUAL ? "page" : "false"}"><span class="ic">${icono(k)}</span><span>${n}</span></button>`).join("")
-    + `<button type="button" data-herr aria-current="${enHerr ? "page" : "false"}"><span class="ic">${icono("herramientas")}</span><span>Herramientas</span></button>`;
+  $("barra").innerHTML = PRINCIPALES.map(([k, n]) => `<button type="button" data-tab="${k}" aria-current="${k === ACTUAL ? "page" : "false"}"><span class="ic">${icono(k)}</span><span>${n}</span></button>`).join("");
+  $("herr-b").innerHTML = `<span class="ic">${icono("herramientas")}</span>`; $("herr-b").classList.toggle("activo", enHerr);
   $("app").innerHTML = `<section class="vista" id="v-${ACTUAL}"></section>`;
+  EVS = [];
   VISTAS[ACTUAL]($("v-" + ACTUAL));
 }
 
@@ -1399,6 +1412,7 @@ if (!D || !C || !PRI || !PRI.movs.length){
     if (e.target.closest("[data-liq]")){ hojaLiquidez(); return; }
     if (e.target.closest("[data-pend]")){ hojaPendientes(); return; }
     const ev = e.target.closest("[data-ev]"); if (ev && EVS[+ev.dataset.ev]){ hojaEvento(EVS[+ev.dataset.ev]); return; }
+    const vb = e.target.closest("[data-verbanco]"); if (vb){ ESTADO.cuenta = vb.dataset.verbanco; ESTADO.diaSel = null; ESTADO.futuro = "lista"; guardar(); if (ACTUAL === "futuro") pintar(); else location.hash = "futuro"; window.scrollTo(0, 0); return; }
     const ird = e.target.closest("[data-irdia]"); if (ird){ const k = ird.dataset.irdia; cerrarHoja(); ESTADO.mesCal = k.slice(0, 7); ESTADO.diaSel = k; ESTADO.futuro = "calendario"; guardar(); if (ACTUAL === "futuro") pintar(); else location.hash = "futuro"; window.scrollTo(0, 0); return; }
     if (e.target.closest("[data-herr]")){ hojaHerramientas(); return; }
     const t = e.target.closest("[data-tab],[data-ir]"); if (t){ cerrarHoja(); const k = t.dataset.tab || t.dataset.ir; if (k === ACTUAL){ pintar(); window.scrollTo(0, 0); } else location.hash = k; return; }
