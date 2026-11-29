@@ -14,7 +14,8 @@
 <title>Finanzas de Alberto</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <!--
-  App de finanzas de Alberto · v8.0 (29/11/2026, congreso): cada dato en un solo sitio; pestañas Inicio · Futuro · Pasado · Patrimonio
+  App de finanzas de Alberto · v9.0 (30/11/2026, 2.º congreso): plazos de devolución, tarjeta en curso, plan de pensiones y expectativas (Hipótesis). Copia de la v8 en _organizador/copias_2026-11-29/app_v8/.
+  Antes, v8.0 (29/11/2026, congreso): cada dato en un solo sitio; pestañas Inicio · Futuro · Pasado · Patrimonio
   (deudas, tarjetas, colchón y fondos y acciones desde inversiones/cartera); Herramientas en la cabecera. Copia de la v7 en _organizador/copias_2026-11-29/app_v7/.
   Antes, v7.0 (28/11/2026): Inicio en panel: ¿llego?, ahorro total, cada banco por separado (saldo, gráfico de saldo previsto,
   pagos, tarjetas, préstamos; desplegable), la suma, próximos pagos por semana y ficha de cada pago al tocarlo. Copia de la v6 en _organizador/copias_2026-11-28/app_v6/
@@ -502,6 +503,8 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
 .obj-b{display:flex;height:10px;border-radius:6px;overflow:hidden;gap:2px} .obj-b i{display:block;background:var(--tinta-2)} .obj-b i.sat{background:var(--oro)}
 .cifras.cart{grid-template-columns:repeat(2,minmax(0,1fr));margin:8px 0}
 .colchon-b{display:grid;gap:4px}
+.bc-filas li.prog{display:block;padding:0 0 8px;border-bottom:1px solid var(--raya-2)} .bc-filas li.prog .medidor{margin:0}
+.expect{margin-top:12px} .expect li.caducada{opacity:.5}
 #herr-b.activo{background:var(--sel);color:var(--sel-t);border-color:var(--sel)}
 @media (min-width:760px){ .cifras.cart{grid-template-columns:repeat(4,minmax(0,1fr))} }
 
@@ -596,7 +599,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
   function arrancar(datos){
     window.DATOS = datos;
     document.getElementById("bloqueo").hidden = true;
-    const s = document.createElement("script"); s.src = "app.js?v=d33b1f7c5d"; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "app.js?v=b668e9b8dd"; document.body.appendChild(s);
   }
   const msg = t => { document.getElementById("bloqueo-msg").textContent = t; };
   (async () => {

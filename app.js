@@ -190,7 +190,27 @@ function eventosDe(c, fin){
   if (T && T.dia_cargo && es(T)) for (const d of ocurrencias(T.dia_cargo, null, desde, fin)){
     const liq = (T.liquidaciones || []).find(l => l.cargo && l.cargo.slice(0, 7) === ym(d));
     if (liq && liq.importe != null) ev.push({fecha: d, concepto: T.nombre, importe: -liq.importe, certeza: "exacto", clase: "gasto", nota: "Liquidación: " + (liq.fuente || ""), origen: "tarjeta"});
-    else ev.push({fecha: d, concepto: T.nombre, importe: null, certeza: "sin_importe", clase: "gasto", nota: T.nota, origen: "tarjeta"});
+    else {
+      // v9: sin liquidación, lo ya gastado en el periodo (+ cuotas de aplazado con documento) es el mínimo del cargo: «Por confirmar»
+      const corte = T.dia_corte || 27, fm = (y, m) => new Date(y, m + 1, 0).getDate();
+      const a = new Date(d.getFullYear(), d.getMonth() - 1, 1), b = new Date(d.getFullYear(), d.getMonth() - 2, 1);
+      const ini = sumar(new Date(b.getFullYear(), b.getMonth(), Math.min(corte, fm(b.getFullYear(), b.getMonth()))), 1), finP = new Date(a.getFullYear(), a.getMonth(), Math.min(corte, fm(a.getFullYear(), a.getMonth())));
+      let g = (C._tarjetas_movs || []).filter(x => leer(x.fecha) >= ini && leer(x.fecha) <= finP).reduce((s, x) => s + (x.tipo === "devolucion" ? -1 : 1) * x.importe, 0);
+      g += (T.aplazados || []).filter(x => x.cuota && (x.primer_cargo || "0000-00") <= ym(d) && ym(d) <= (x.ultimo_cargo || "9999-99")).reduce((s, x) => s + x.cuota, 0);
+      g = r2(g);
+      if (g > 0.005) ev.push({fecha: d, concepto: T.nombre + " (mínimo: lo ya gastado)", importe: -g, certeza: "por_confirmar", clase: "gasto", nota: `Compras apuntadas del ${corta(ini)} al ${corta(finP)}. El cargo real puede ser mayor`, origen: "tarjeta"});
+      else ev.push({fecha: d, concepto: T.nombre, importe: null, certeza: "sin_importe", clase: "gasto", nota: T.nota, origen: "tarjeta"});
+    }
+  }
+  // v9: plazos de devolución de las deudas con plan (cuñado, madre…). Vencido y sin pagar: se reserva desde el primer día
+  for (const deu of C.deudas){
+    const pl = deu.plan || [];
+    pl.forEach((x, i) => {
+      if (x.pagado || !es(x)) return;
+      let dd = laborable(leer(x.fecha)); if (dd <= desde) dd = sumar(desde, 1);
+      if (dd > fin) return;
+      ev.push({fecha: dd, concepto: `${deu.nombre}: plazo ${i + 1} de ${pl.length}`, importe: -x.importe, certeza: "exacto", clase: "gasto", nota: deu.nota || "", origen: "devolucion", id: deu.id});
+    });
   }
   for (const p of C.pendientes){
     if (!p.fecha || !es(p)) continue;
@@ -775,6 +795,16 @@ function resumenBanco(c, H){
 const valPrev = v => v == null ? "¿?" : `<span class="${v < 0 ? "mal" : ""}">${eur(v)}</span>`;
 const fila = (n, v, e, d) => `<li><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span>${e || ""}</li>`;
 
+// v9: tarjeta de crédito del periodo en curso (del día de corte + 1 al corte del mes siguiente) con las compras que pasa Alberto
+function tarjetaEnCurso(){
+  const T = C.tarjetas; if (!T || !T.dia_cargo) return null;
+  const corte = T.dia_corte || 27, h = HOY > BASE ? HOY : BASE;
+  const ini = h.getDate() > corte ? new Date(h.getFullYear(), h.getMonth(), corte + 1) : new Date(h.getFullYear(), h.getMonth() - 1, corte + 1);
+  const fin = new Date(ini.getFullYear(), ini.getMonth() + 1, corte), cargo = laborable(new Date(fin.getFullYear(), fin.getMonth() + 1, T.dia_cargo));
+  const todos = C._tarjetas_movs || [], movs = todos.filter(x => leer(x.fecha) >= ini && leer(x.fecha) <= fin);
+  const g = r2(movs.reduce((s, x) => s + (x.tipo === "devolucion" ? -1 : 1) * x.importe, 0));
+  return {ini, fin, cargo, g, n: movs.length, ult: todos.length ? leer(todos[todos.length - 1].fecha) : null};
+}
 // 2) Un banco, compacto (v8): saldo, gráfico del saldo previsto, próximo movimiento y margen. Cada dato del banco solo aquí.
 // Los pagos completos están en Futuro; las tarjetas y deudas de cada banco, en Patrimonio.
 function tarjetaBanco(r){
@@ -789,6 +819,8 @@ function tarjetaBanco(r){
     <ul class="bc-filas">
       ${prox ? `<li data-ev="${EVS.push(prox) - 1}" tabindex="0" role="button" class="tap-f"><span class="bf-n">Próximo movimiento<small>${corta(prox.fecha)} · ${esc(cap(prox.concepto))}</small></span><span class="bf-v num ${prox.importe > 0 ? "positivo" : ""}">${prox.importe == null ? "¿?" : eur(prox.importe, true)}</span>${prox.importe == null ? ETQ_SIN : ""}</li>`
         : fila("Próximo movimiento", "—", "", "Nada previsto")}
+      ${(() => { const T = C.tarjetas, k = T && idCuenta(T) === c.id ? tarjetaEnCurso() : null; return k ? fila("Tarjeta de crédito en curso", eur(k.g), k.g ? ETQ_REAL : "", `${corta(k.ini)}–${corta(k.fin)} · se carga el ${corta(k.cargo)} · ${k.n ? plural(k.n, "compra apuntada", "compras apuntadas") : "sin compras apuntadas"}${k.ult ? " · último envío " + corta(k.ult) : ""}`) : ""; })()}
+      ${(() => { const d = prevision(240, null, c.id).ev.find(e => e.origen === "devolucion"); return d ? fila("Próxima devolución", eur(d.importe, true), "", corta(d.fecha) + " · " + esc(d.concepto)) : ""; })()}
       ${m ? fila(`Margen hasta el ${corta(p.fin)}`, `<span class="${m.saldo < 0 ? "mal" : "bien"}">${eur(Math.max(0, m.saldo))}</span>`, "", m.saldo < 0 ? `faltan ${eur(-m.saldo)} el ${corta(m.fecha)}` : "lo que puedes gastar sin bajar de 0") : ""}
     </ul>`;
   }
@@ -849,6 +881,8 @@ function vistaInicio(el){
       <div class="h-colchon"><span>Colchón base: ${eur(Math.max(0, libre))} de ${eur(colchon)}</span><b>${Math.round(fr * 100)} %</b><i style="--f:${(fr * 100).toFixed(1)}%"></i></div>
     </div>`;
     h += `<div class="bancos-grid">${R.map(r => tarjetaBanco(r)).join("")}</div>`;
+    const K = D.cartera, sem = K && K.plan_mensual ? K.plan_mensual.semaforo : null;
+    h += `<button class="tile solo" type="button" data-tab="patrimonio"><div class="n">Fondos y acciones</div><div class="v num">${eur(K && K.totales ? K.totales.valor_total_eur || 0 : 0)}</div><div class="d">${sem ? "Semáforo " + esc(sem) + " · " : ""}detalle y expectativas en Patrimonio</div></button>`;
   } else {
     h += tarjetaBanco(R[0]);
   }
@@ -888,7 +922,14 @@ function bloqueCartera(){
       ${barraObj}
       ${(K.alertas || []).length ? listaAlertas(K.alertas.map(a => ({nivel: "aviso", texto: a}))) : ""}`;
   }
-  return h + `<p class="nota">Datos reales de la cartera del agente de inversiones (cartera.py), sin recalcular. Aquí no hay previsiones de mercado: la app solo enseña lo que tienes.</p></section>`;
+  // v9: expectativas de mercado del agente de inversiones (inversiones/cartera/expectativas.json). Hipótesis: nunca entran en ningún total
+  const X = D.expectativas, items = X && X.items ? X.items : [];
+  const pc = v => v == null ? "—" : (v > 0 ? "+" : "") + String(v).replace(".", ",") + " %";
+  h += `<details class="metodo expect"><summary>Expectativas de mercado ${etq("Hipótesis", "hip")}</summary>${items.length ? `<ul class="bc-filas">${items.map(x => { const cad = x.caduca && leer(x.caduca) < HOY;
+      return `<li class="${cad ? "caducada" : ""}"><span class="bf-n">${esc(x.nombre)}<small>${esc(x.ambito || "")} · plazo ${esc(x.plazo_anos ?? "—")} años · ${esc(x.fuente || "sin fuente")}${x.fecha_dato ? " · " + corta(leer(x.fecha_dato)) : ""}${cad ? " · CADUCADA" : x.caduca ? " · caduca " + corta(leer(x.caduca)) : ""}</small></span><span class="bf-v num">${pc(x.adverso)} / ${pc(x.central)} / ${pc(x.favorable)}</span></li>`; }).join("")}</ul>
+      <p class="nota">Adverso / central / favorable, ${esc((items[0] && items[0].unidad) || "% anual")}. Las prepara el agente de inversiones con fuentes oficiales o de gestoras (nunca foros). Son Hipótesis: no entran en ningún cálculo ni son una recomendación de compra o venta.</p>`
+    : `<p class="sub">Aún no hay expectativas. Pídeselas al agente de inversiones: las deja en inversiones/cartera/expectativas.json y aparecen aquí al regenerar los datos.</p>`}</details>`;
+  return h + `<p class="nota">Datos reales de la cartera del agente de inversiones (cartera.py), sin recalcular.</p></section>`;
 }
 function vistaPatrimonio(el){
   const P = patrimonio(), L = P.liq, colchon = COLCHON_BASE(), libre = r2(L.enCuentas - L.comprometido), fr = colchon ? Math.max(0, Math.min(1, libre / colchon)) : 0;
@@ -906,6 +947,7 @@ function vistaPatrimonio(el){
       ${fila2("Dinero en tus cuentas", eur(L.enCuentas), MULTI ? CUENTAS.map(c => c.nombre).join(" + ") + " · cada banco, en Inicio" : "", ETQ_REAL)}
       ${inv.filter(x => x.v != null).map(x => fila2(esc(x.n), eur(x.v), esc(x.d), x.id === "inv" || x.id === "cartera" ? "" : ETQ_REAL)).join("")}
       ${P.inm.map(b => fila2(esc(b.nombre), eur(b.valor), esc(b.nota || ""), "")).join("")}
+      ${C.bienes.filter(b => !b.liquido && b.valor == null).map(b => fila2(esc(b.nombre), "¿?", esc(b.nota || ""), ETQ_SIN)).join("")}
     </ul></section>`;
   // Lo que debes, banco a banco
   const grupos = [...CUENTAS, GRUPO_SIN];
@@ -916,7 +958,9 @@ function vistaPatrimonio(el){
     if (!ds.length && !cs.length && !tj.length) continue;
     const tot = r2(ds.reduce((a, d) => a + d.viva, 0) + cs.reduce((a, x) => a + x.importe, 0));
     h += `<div class="grupo ${g.cls}"><div class="grupo-cab"><span><span class="pb"></span>${esc(g.nombre)}</span><b class="num">${eur(tot)}</b></div><ul class="bc-filas">
-      ${ds.map(d => fila2(esc(d.nombre), eur(d.viva), esc(d.a_fecha ? "a " + corta(leer(d.a_fecha)) : (d.nota || "").slice(0, 80)), ETQ_REAL)).join("")}
+      ${ds.map(d => { const pl = d.plan || [], sig = pl.find(x => !x.pagado), pag = d.inicial ? r2(d.inicial - d.viva) : null;
+        const sub = d.inicial ? `pagado ${eur(pag)} de ${eur(d.inicial)}${sig ? ` · próximo plazo ${eur(sig.importe)} el ${corta(leer(sig.fecha))}` : pl.length ? "" : " · sin plan todavía"}` : (d.a_fecha ? "a " + corta(leer(d.a_fecha)) : (d.nota || "").slice(0, 80));
+        return fila2(esc(d.nombre), eur(d.viva), sub, ETQ_REAL) + (d.inicial ? `<li class="prog"><div class="medidor ok"><i style="width:${(Math.max(0, pag) / d.inicial * 100).toFixed(1)}%"></i></div></li>` : ""); }).join("")}
       ${cs.map(x => { const e = {fecha: x.fecha ? leer(x.fecha) : null}; return fila2(esc(x.nombre), eur(x.importe), x.fecha ? (leer(x.fecha) <= (cuentaDe(idCuenta(x)).base || BASE) ? "vencido, aún sin cargar · reservado" : "el " + corta(e.fecha) + " · reservado") : "sin fecha · reservado", etq(ETQ[x.certeza] || "Exacto", "prev")); }).join("")}
       ${tj.map(e => fila2("Tarjetas: cargo del " + corta(e.fecha), e.importe == null ? "¿?" : eur(-e.importe), e.importe == null ? "se sabrá con la liquidación · no se suma" : "liquidación emitida · se cobra de la cuenta", e.importe == null ? ETQ_SIN : ETQ_REAL, "tj")).join("")}
     </ul></div>`;
