@@ -651,16 +651,35 @@ function tensiones(dias, sel = "todas"){
   }
   return r.sort((a, b) => (a.seguro ? 1 : 0) - (b.seguro ? 1 : 0));
 }
+// v11 (congreso 01/12/2026): transferencia necesaria entre cuentas tuyas. Un solo traspaso cubre todos los huecos del periodo
+// (s.total), redondeado al alza a 10 € (o el exacto si el origen no tiene más margen), dos días hábiles antes del cargo
+// (entre bancos distintos puede tardar uno) y nunca antes de que el origen tenga el dinero. Es un cálculo: nunca entra en datos/.
+const DIAS_SEM = ["dom","lun","mar","mié","jue","vie","sáb"];
+const diaCorto = d => cap(DIAS_SEM[d.getDay()]) + " " + d.getDate() + " " + MESES[d.getMonth()];
+function transferencia(t){
+  const s = t.s, ay = t.ayudas.find(a => a.cubre) || t.ayudas.filter(a => a.margen > 0).sort((a, b) => b.margen - a.margen)[0];
+  if (!ay) return null;
+  const redondo = Math.ceil(s.total / 10) * 10, importe = ay.margen >= redondo ? redondo : r2(Math.min(s.total, ay.margen));
+  let fecha = anteriorLaborable(s.limite); if (fecha < HOY) fecha = new Date(HOY);
+  // Desde cuándo tiene el dinero el origen: primer día a partir del cual su saldo previsto no baja del importe
+  const dias = prevision(t.p.dias, null, ay.c.id).porDia; let desde = null;
+  for (let k = dias.length - 1; k >= 0 && dias[k].saldo != null && dias[k].saldo >= importe; k--) desde = dias[k].fecha;
+  if (desde && desde > fecha) fecha = desde;
+  const cubre = []; for (const e of t.p.ev) if (e.importe != null && e.importe < 0 && e.cierre < 0 && !cubre.some(x => x.concepto === e.concepto)) cubre.push(e);
+  return {importe, fecha, desde: desde && desde > HOY ? desde : null, de: ay.c, a: t.c, cubre, alcanza: ay.cubre};
+}
+const txtCubre = tr => tr.cubre.slice(0, 2).map(e => `${e.concepto.replace(/ piso Viriato.*$/, "")} del ${corta(e.fecha)}`).join(" y ") + (tr.cubre.length > 2 ? ` y ${tr.cubre.length - 2} más` : "");
 // ¿Llegas? Con varias cuentas no basta con que el total sea positivo: cada recibo se carga en su banco.
 function veredicto(p, T){
   const colchon = COLCHON_BASE(), m = p.min, una = MULTI && !p.todas ? cuentaDe(p.sel) : null;
   if (!m) return {clase: "neutro", t: "Falta el saldo", h: una ? `Sin el saldo de ${una.nombre} no se puede saber si llega` : "Sin saldo no se puede saber si llegas"};
   const mal = T.filter(t => !t.cubierto), mov = T.filter(t => t.cubierto);
-  if (mal.length) return {clase: "malo", t: una ? "No llega" : "No llegas", h: `${MULTI ? mal[0].c.nombre + " se queda" : "Te quedas"} en negativo el ${corta(mal[0].s.primero.fecha)}`};
+  if (mal.length) return {clase: "malo", t: `Faltan ${eur(mal[0].s.falta)}`, h: `En ${mal[0].c.nombre} el ${corta(mal[0].s.primero.fecha)}: ninguna cuenta tuya tiene margen`};
   // Un banco solo puede quedar en negativo y aun así llegar si otro tuyo lo cubre (mov); el total, no
   if (m.saldo < 0 && !(una && mov.length)) return {clase: "malo", t: una ? "No llega" : "No llegas", h: una ? `${una.nombre} queda en negativo el ${corta(m.fecha)}` : `El ${corta(m.fecha)} el total queda en negativo`};
   if (mov.length && mov[0].seguro) return {clase: "justo", t: una ? "Llega con la nómina" : "Llegas con la nómina", h: `La nómina del ${corta(mov[0].seguro.fecha)} (importe por saber) cubre el hueco del ${corta(mov[0].s.primero.fecha)}`};
-  if (mov.length) return {clase: "justo", t: una ? "Llega con un traspaso" : "Llegas moviendo dinero", h: `Pasa ${eur(mov[0].s.total)} a ${mov[0].c.nombre} ${plazo(mov[0].s)}`};
+  const trs = mov.filter(x => !x.seguro).map(transferencia).filter(Boolean);
+  if (trs.length) return {clase: "justo", t: "Transferencia necesaria", h: `${diaCorto(trs[0].fecha)}: manda ${eur0(trs[0].importe)} de ${trs[0].de.nombre} a ${trs[0].a.nombre}`};
   if (una) return {clase: "bueno", t: "Llega", h: `No baja de 0 hasta el ${corta(p.fin)}`};
   if (m.saldo < colchon) return {clase: "justo", t: "Llegas, sin colchón", h: `El ${corta(m.fecha)} bajas de tu colchón`};
   return {clase: "bueno", t: "Llegas con colchón", h: `El saldo no baja del colchón hasta el ${corta(p.fin)}`};
@@ -699,7 +718,9 @@ function avisos(p, sel, T){
   const l = [], colchon = COLCHON_BASE(), en = c => MULTI ? " en " + c.nombre : "";
   for (const t of T){
     const mas = t.s.total > t.s.falta + 0.005 ? `, y ${eur(t.s.total)} en total hasta el ${corta(t.s.peorFecha)}` : "";
-    if (t.cubierto) l.push({nivel: "aviso", texto: `Pasa ${eur(t.s.total)} a ${t.c.nombre} ${plazo(t.s, true)}: sola no cubre ${t.s.primero.concepto} (${corta(t.s.primero.fecha)})`});
+    const tr = t.cubierto && !t.seguro ? transferencia(t) : null;
+    if (tr) l.push({nivel: "aviso", texto: `${diaCorto(tr.fecha)}: manda ${eur0(tr.importe)} de ${tr.de.nombre} a ${tr.a.nombre} (cubre ${txtCubre(tr)})`});
+    else if (t.cubierto) l.push({nivel: "info", texto: `${t.c.nombre}: lo cubre la nómina del ${corta(t.seguro.fecha)}`});
     else l.push({nivel: "grave", texto: `Faltan ${eur(t.s.falta)}${en(t.c)} ${plazo(t.s, true)} para ${t.s.primero.concepto} (${corta(t.s.primero.fecha)})${mas}`});
   }
   if (!T.length && p.min && (p.todas || !MULTI) && p.min.saldo < colchon) l.push({nivel: "grave", texto: p.min.saldo < 0 ? `Negativo el ${corta(p.min.fecha)}: ${eur(p.min.saldo)}` : `Sin colchón el ${corta(p.min.fecha)}: faltan ${eur(r2(colchon - p.min.saldo))}`});
@@ -753,7 +774,13 @@ function veredictoPanel(sel, H){
   const caja = (cls, ic, t, x, dia) => `<button type="button" class="verd ${cls}" ${dia ? `data-irdia="${dia}"` : "data-ir=\"futuro\""}><span class="verd-ic" aria-hidden="true">${ic}</span><span class="verd-t"><b>${t}</b><span>${x}</span></span><span class="verd-ir" aria-hidden="true">›</span></button>`;
   if (!p.min) return caja("neutro", "?", "Falta el saldo", una ? `Sin el saldo de ${esc(una.nombre)} no se puede saber si llega.` : "Sin saldo no se puede saber si llegas.");
   if (T.length && T.every(x => x.cubierto)){
-    // Un banco se queda corto, pero el otro lo cubre con un traspaso: es un aviso de qué hacer, no un «no llegas»
+    // v11: un banco se queda corto pero otro tuyo lo cubre: se dice qué transferencia hacer (día, importe, de → a), sin hablar de negativos
+    const trs = T.filter(x => !x.seguro).map(transferencia).filter(Boolean);
+    if (trs.length){
+      const lineas = trs.slice(0, 3).map(tr => `<span class="trf-l"><b>${diaCorto(tr.fecha)} · manda <span class="num">${eur0(tr.importe)}</span> de ${esc(tr.de.nombre)} → ${esc(tr.a.nombre)}</b><span>Cubre ${esc(txtCubre(tr))}${tr.desde ? ` · el dinero está desde el ${corta(tr.desde)}` : ""}</span></span>`).join("");
+      return caja("justo", "↔", trs.length > 1 ? "Transferencias necesarias" : "Transferencia necesaria",
+        `${lineas}${trs.length > 3 ? `<span>y ${trs.length - 3} más</span>` : ""}<small class="trf-n">Calculado con lo previsto, sin el día a día ni lo que aún no tiene importe (la nómina no está contada; la hipoteca va con su última cuota real). Se recalcula con cada extracto.</small>`, iso(trs[0].fecha));
+    }
     const t = T[0], s = t.s, ay = t.ayudas.find(a => a.cubre) || t.ayudas.find(a => a.margen > 0);
     if (t.seguro) return caja("justo", "✓", `${esc(t.c.nombre)} llega con la nómina del ${corta(t.seguro.fecha)}`,
       `Sin contarla quedaría en <b class="num">${eur(-s.total)}</b> el ${corta(s.primero.fecha)} («${esc(s.primero.concepto)}»). La nómina del ${corta(t.seguro.fecha)} es segura y el hueco es menor que tu salario base: la cubre, aunque su importe aún no se sabe.`, iso(s.primero.fecha));
@@ -764,7 +791,7 @@ function veredictoPanel(sel, H){
     const t = T.find(x => !x.cubierto) || T[0], s = t.s, ay = t.ayudas.find(a => a.cubre);
     const otra = ay ? ` Puedes pasarlos desde ${esc(ay.c.nombre)}.` : t.ayudas.length ? ` ${esc(t.ayudas.map(a => a.c.nombre).join(" y "))} no tiene margen para cubrirlo.` : "";
     const todo = s.total > s.falta + 0.005 ? ` Para llegar al ${corta(t.p.fin)} hacen falta ${eur(s.total)}.` : "";
-    return caja("malo", "!", `${MULTI ? esc(t.c.nombre) + " se queda" : "Te quedas"} en negativo el ${larga(s.primero.fecha)}`,
+    return caja("malo", "!", `Faltan ${eur(s.falta)}${MULTI ? " en " + esc(t.c.nombre) : ""} el ${larga(s.primero.fecha)}`,
       `${s.faltaPrimerDia < s.falta - 0.005 ? `Ese día faltan <b class="num">${eur(s.faltaPrimerDia)}</b> para «${esc(s.primero.concepto)}», y sin más ingresos el hueco llega a <b class="num">${eur(s.falta)}</b>: tenlos ${plazo(s, true)}.` : `Ten <b class="num">${eur(s.falta)}</b> más ${plazo(s, true)} para «${esc(s.primero.concepto)}».${todo}`}${otra}`, iso(s.primero.fecha));
   }
   if (p.min.saldo < 0) return caja("malo", "!", `El ${larga(p.min.fecha)} quedas en ${eur(p.min.saldo)}`, "Mira qué cargos lo provocan.", iso(p.min.fecha));
@@ -801,8 +828,9 @@ function resumenBanco(c, H){
   const deudas = C.deudas.filter(d => d.cuenta === c.id).map(d => ({...d, viva: pendienteDe(d)}));
   const t = p ? tensiones(H, c.id)[0] || null : null;
   const estado = !p ? {cls: "neutro", t: "Falta el saldo"}
-    : t && t.cubierto ? {cls: "justo", t: "Traspaso antes del " + corta(t.s.limite <= HOY ? HOY : t.s.limite)}
-    : t ? {cls: "malo", t: "Negativo el " + corta(t.s.primero.fecha)}
+    : t && t.cubierto && !t.seguro && transferencia(t) ? (x => ({cls: "justo", t: `Recibe ${eur0(x.importe)} el ${corta(x.fecha)}`}))(transferencia(t))
+    : t && t.cubierto ? {cls: "justo", t: "Lo cubre la nómina"}
+    : t ? {cls: "malo", t: `Faltan ${eur0(t.s.falta)} el ${corta(t.s.primero.fecha)}`}
     : p.min && p.min.saldo < 0 ? {cls: "malo", t: "Negativo el " + corta(p.min.fecha)}
     : {cls: "bueno", t: "Llega al " + corta(p.fin)};
   return {c, p, entra, sale, lista, pagos, siguiente, tieneTj, tj, deudas, t, estado, sin: ev.filter(e => e.certeza === "sin_importe")};
