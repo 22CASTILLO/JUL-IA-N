@@ -270,8 +270,17 @@ function prevision(dias, extra, sel = "todas"){
   for (const e of ev){
     if (e.importe != null){ if (s != null) s = r2(s + e.importe); }
     else if (e.certeza === "sin_importe") sinAntes++;
-    e.saldo = s;
-    if (min && e.importe != null && s < min.saldo) min = {saldo: s, fecha: e.fecha, previos: sinAntes};
+    e.saldo = s; e.previos = sinAntes;
+  }
+  // v10 (congreso 01/12/2026): el día más justo y los negativos se miran con el saldo AL CIERRE del día
+  // (dentro de un día no se sabe qué pasa antes: un pago y un cobro del mismo día se compensan)
+  for (let k = ev.length - 1, c = null, f = null; k >= 0; k--){
+    if (f === null || iso(ev[k].fecha) !== f){ f = iso(ev[k].fecha); c = ev[k].saldo; }
+    ev[k].cierre = c;
+  }
+  for (let k = 0; k < ev.length; k++){
+    const e = ev[k], ult = k === ev.length - 1 || iso(ev[k + 1].fecha) !== iso(e.fecha);
+    if (min && ult && e.cierre != null && e.cierre < min.saldo) min = {saldo: e.cierre, fecha: e.fecha, previos: e.previos};
   }
   // Tope de cada cargo sin importe: lo máximo que puede ser sin que el saldo baje de 0 dentro del horizonte
   if (s0 != null) for (let k = 0; k < ev.length; k++){
@@ -608,16 +617,16 @@ function siDevuelve(e){
 }
 function sinCubrir(p){
   if (!p.min) return null;
-  const malos = p.ev.filter(e => e.importe != null && e.importe < 0 && e.saldo < 0);
+  const malos = p.ev.filter(e => e.importe != null && e.importe < 0 && e.cierre < 0);
   if (!malos.length) return null;
   const primero = malos[0], idx = p.ev.indexOf(primero);
   // Tramo en negativo: desde el primer cargo sin saldo hasta que una entrada lo devuelve a positivo
   let peor = 0, vuelve = null;
-  for (const e of p.ev.slice(idx)){ if (e.importe == null) continue; if (e.saldo < peor) peor = e.saldo; if (e.saldo >= 0 && e.importe > 0){ vuelve = e; break; } }
+  for (const e of p.ev.slice(idx)){ if (e.importe == null) continue; if (e.cierre < peor) peor = e.cierre; if (e.cierre >= 0 && e.importe > 0){ vuelve = e; break; } }
   const iVuelve = vuelve ? p.ev.indexOf(vuelve) : Infinity, tramo = malos.filter(e => p.ev.indexOf(e) < iVuelve);
   const mismoDia = p.ev.filter(e => e.importe != null && e.importe < 0 && iso(e.fecha) === iso(primero.fecha));
   // falta: lo justo para el primer tramo en negativo. total: lo que hace falta para no bajar de 0 ningún día del periodo
-  return {primero, falta: r2(-peor), total: r2(Math.max(-peor, -p.min.saldo)), peorFecha: p.min.fecha, faltaPrimerDia: r2(-Math.min(...mismoDia.map(e => e.saldo))), limite: anteriorLaborable(primero.fecha), cargos: tramo.map(e => ({...e, si: siDevuelve(e)})), mismoDia, vuelve};
+  return {primero, falta: r2(-peor), total: r2(Math.max(-peor, -p.min.saldo)), peorFecha: p.min.fecha, faltaPrimerDia: r2(-primero.cierre), limite: anteriorLaborable(primero.fecha), cargos: tramo.map(e => ({...e, si: siDevuelve(e)})), mismoDia, vuelve};
 }
 // --- Tensiones: qué cuentas se quedan en negativo y si otra cuenta tuya puede cubrirlo con un traspaso.
 // Margen de la otra cuenta = lo que puede soltar el día límite sin quedarse ella en negativo después.
@@ -635,9 +644,12 @@ function tensiones(dias, sel = "todas"){
       if (m === Infinity) m = o.saldo;
       return {c: o, min: m, margen: r2(Math.max(0, m)), cubre: m >= s.total, cubrePrimero: m >= s.falta};
     });
-    r.push({c, p, s, ayudas, cubierto: r2(ayudas.reduce((a, x) => a + (x.margen || 0), 0)) >= s.total});
+    // v10: la nómina es un cobro seguro sin importe. Si cae en esta cuenta ese día o antes y el hueco es menor que su tope documentado, lo cubre
+    const seg = p.ev.findLast(e => e.origen === "pendiente" && e.importe == null && e.clase === "ingreso" && e.fecha <= s.primero.fecha
+      && (C.pendientes.find(q => q.id === e.id) || {}).cobro_seguro && s.total <= C.pendientes.find(q => q.id === e.id).cobro_seguro.tope);
+    r.push({c, p, s, ayudas, seguro: seg || null, cubierto: !!seg || r2(ayudas.reduce((a, x) => a + (x.margen || 0), 0)) >= s.total});
   }
-  return r;
+  return r.sort((a, b) => (a.seguro ? 1 : 0) - (b.seguro ? 1 : 0));
 }
 // ¿Llegas? Con varias cuentas no basta con que el total sea positivo: cada recibo se carga en su banco.
 function veredicto(p, T){
@@ -647,6 +659,7 @@ function veredicto(p, T){
   if (mal.length) return {clase: "malo", t: una ? "No llega" : "No llegas", h: `${MULTI ? mal[0].c.nombre + " se queda" : "Te quedas"} en negativo el ${corta(mal[0].s.primero.fecha)}`};
   // Un banco solo puede quedar en negativo y aun así llegar si otro tuyo lo cubre (mov); el total, no
   if (m.saldo < 0 && !(una && mov.length)) return {clase: "malo", t: una ? "No llega" : "No llegas", h: una ? `${una.nombre} queda en negativo el ${corta(m.fecha)}` : `El ${corta(m.fecha)} el total queda en negativo`};
+  if (mov.length && mov[0].seguro) return {clase: "justo", t: una ? "Llega con la nómina" : "Llegas con la nómina", h: `La nómina del ${corta(mov[0].seguro.fecha)} (importe por saber) cubre el hueco del ${corta(mov[0].s.primero.fecha)}`};
   if (mov.length) return {clase: "justo", t: una ? "Llega con un traspaso" : "Llegas moviendo dinero", h: `Pasa ${eur(mov[0].s.total)} a ${mov[0].c.nombre} ${plazo(mov[0].s)}`};
   if (una) return {clase: "bueno", t: "Llega", h: `No baja de 0 hasta el ${corta(p.fin)}`};
   if (m.saldo < colchon) return {clase: "justo", t: "Llegas, sin colchón", h: `El ${corta(m.fecha)} bajas de tu colchón`};
@@ -742,6 +755,8 @@ function veredictoPanel(sel, H){
   if (T.length && T.every(x => x.cubierto)){
     // Un banco se queda corto, pero el otro lo cubre con un traspaso: es un aviso de qué hacer, no un «no llegas»
     const t = T[0], s = t.s, ay = t.ayudas.find(a => a.cubre) || t.ayudas.find(a => a.margen > 0);
+    if (t.seguro) return caja("justo", "✓", `${esc(t.c.nombre)} llega con la nómina del ${corta(t.seguro.fecha)}`,
+      `Sin contarla quedaría en <b class="num">${eur(-s.total)}</b> el ${corta(s.primero.fecha)} («${esc(s.primero.concepto)}»). La nómina del ${corta(t.seguro.fecha)} es segura y el hueco es menor que tu salario base: la cubre, aunque su importe aún no se sabe.`, iso(s.primero.fecha));
     return caja("justo", "↔", `Pasa dinero a ${esc(t.c.nombre)} antes del ${larga(s.limite <= HOY ? HOY : s.limite)}`,
       `Sola se queda en negativo el ${corta(s.primero.fecha)} («${esc(s.primero.concepto)}»). Pasa al menos <b class="num">${eur(s.faltaPrimerDia)}</b>${ay ? ` desde ${esc(ay.c.nombre)}` : ""}${s.total > s.faltaPrimerDia + 0.005 ? `; para llegar al ${corta(t.p.fin)} sin bajar de 0 hacen falta <b class="num">${eur(s.total)}</b>` : ""}.${ay && ay.min != null ? ` A ${esc(ay.c.nombre)} le quedarían ${eur(r2(ay.min - s.total))} en su día más justo.` : ""} El traspaso lo decides tú.`, iso(s.primero.fecha));
   }
