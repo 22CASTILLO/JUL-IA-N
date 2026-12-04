@@ -343,6 +343,13 @@ details.mas summary::-webkit-details-marker{display:none}
 .proximo{background:var(--hoja);border-radius:var(--radio);padding:14px 16px;border:1px dashed var(--raya);min-width:0}
 .proximo .chip{margin-bottom:6px}
 .proximo b{display:block;font-size:15px} .proximo p{font-size:14px;color:var(--tinta-2);margin-top:4px}
+/* v12 · Ventajas de Ibercaja (congreso 04/12/2026): sugerencias que vienen de config.sugerencias. Nada entra en los cálculos */
+.sug-g{margin-top:10px} .sug-g>h4{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--tinta-2);margin:12px 0 6px}
+.sug{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:11px 0;border-top:1px solid var(--raya)}
+.sug:first-of-type{border-top:0} .sug b.t{font-size:15px} .sug p{grid-column:1 / -1;font-size:13.5px;color:var(--tinta-2)}
+.sug .c{text-align:right;font-weight:800;white-space:nowrap} .sug .c small{display:block;font-size:11px;font-weight:700;color:var(--tinta-2)}
+.sug .a{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--tinta-2)}
+.sug.no{opacity:.6} .sug-rrhh{font-size:13.5px;color:var(--tinta-2);margin:4px 0 0 18px} .sug-rrhh li{margin:2px 0}
 .form-compra{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;align-items:end}
 .form-compra label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:700;color:var(--tinta-2)}
 .form-compra label input,.form-compra label select{width:100%}
@@ -600,7 +607,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
   function arrancar(datos){
     window.DATOS = datos;
     document.getElementById("bloqueo").hidden = true;
-    const s = document.createElement("script"); s.src = "app.js?v=6089330d91"; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "app.js?v=a0463e011b"; document.body.appendChild(s);
   }
   const msg = t => { document.getElementById("bloqueo-msg").textContent = t; };
   (async () => {

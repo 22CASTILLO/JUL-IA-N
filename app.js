@@ -1175,6 +1175,20 @@ function vistaFuturo(el){
 const enDesarrollo = (t, x) => `<div class="desarrollo"><span class="ic">${icono("herramientas")}</span><div><b>${t}</b><p>${x}</p></div></div>`;
 const proximo = (t, x) => `<div class="proximo"><span class="chip oro">En desarrollo</span><b>${t}</b><p>${x}</p></div>`;
 
+/* ---------- Ventajas de Ibercaja (v12, congreso del 04/12/2026) ----------
+   Lee config.sugerencias. Son recomendaciones: no se suman ni se restan en ningún cálculo. Decide Alberto. */
+const GRUPOS_SUG = [["decide", "Decide pronto", "rojo"], ["ahora", "Haz ya", "verde"], ["despues", "Más adelante", "oro"], ["info", "Para saber", ""], ["no", "Descartado", ""]];
+function bloqueVentajas(){
+  const S = C.sugerencias; if (!S || !(S.items || []).length) return "";
+  const fila = x => { const d = x.fecha ? leer(x.fecha) : null, pasada = d && d < HOY;
+    return `<div class="sug ${x.grupo === "no" ? "no" : ""}"><b class="t">${esc(x.titulo)}</b><span class="c num">${esc(x.cifra || "")}${x.etiqueta ? `<small>${esc(x.etiqueta)}</small>` : ""}</span>
+      <p>${esc(x.texto)}${x.detalle_cifra ? ` <span class="tenue">(${esc(x.detalle_cifra)})</span>` : ""}</p>
+      <span class="a">${x.accion ? `<span class="chip ${pasada ? "rojo" : ""}">${esc(x.accion)}</span>` : ""}</span></div>`; };
+  const grupos = GRUPOS_SUG.map(([g, n, col]) => { const l = S.items.filter(x => x.grupo === g); return l.length ? `<div class="sug-g"><h4>${n} <span class="chip ${col}">${l.length}</span></h4>${l.map(fila).join("")}</div>` : ""; }).join("");
+  const rrhh = (S.preguntar_rrhh || []).length ? `<div class="sug-g"><h4>Pregunta a RRHH</h4><ul class="sug-rrhh">${S.preguntar_rrhh.map(q => `<li>${esc(q)}</li>`).join("")}</ul></div>` : "";
+  return `<div class="bloque"><h3>${esc(S.titulo || "Sugerencias")} <span class="chip oro">Recomendación</span></h3>${grupos}${rrhh}<p class="nota">${esc(S.origen || "")}</p></div>`;
+}
+
 function vistaFinanciacion(el){
   const fm = fijosMensuales(), lim = C.reglas.tasa_esfuerzo_max_pct, hip = deudaDe("hipoteca"), piso = C.bienes.find(b => b.id === "piso");
   const nom = hayNomina(), end = fm.ing && nom ? fm.deuda / fm.ing * 100 : null, libre = nom ? r2(fm.ing * lim / 100 - fm.deuda) : null;
@@ -1187,8 +1201,9 @@ function vistaFinanciacion(el){
     {n: "Vivienda sobre ingresos", v: fm.ing && nom ? viv / fm.ing * 100 : null, lim, f: "Hipoteca + comunidad ÷ ingresos fijos"},
     {n: "LTV del piso", v: hip && piso ? viva / piso.valor * 100 : null, lim: 80, f: "Hipoteca pendiente ÷ precio de compra"},
   ];
-  if (!hip){ el.innerHTML = enDesarrollo("Financiación · en desarrollo", "Aquí irán tus ratios y la hipoteca.") + vacio("Sin hipoteca en los datos", "Cuando haya una deuda con cuadro de amortización, aquí verás las cuotas."); return; }
+  if (!hip){ el.innerHTML = bloqueVentajas() + enDesarrollo("Financiación · en desarrollo", "Aquí irán tus ratios y la hipoteca.") + vacio("Sin hipoteca en los datos", "Cuando haya una deuda con cuadro de amortización, aquí verás las cuotas."); return; }
   el.innerHTML = `
+    ${bloqueVentajas()}
     ${enDesarrollo("Financiación · en desarrollo", "Aquí calcularemos cuándo puedes volver a financiar una casa o un piso, con un scoring como el de los bancos y tu tasa de esfuerzo. Por ahora, tus ratios reales y la hipoteca.")}
     <div class="cifras">
       <div class="tile ${end > lim ? "alerta" : ""}"><div class="n">Tasa de esfuerzo</div><div class="v num ${end > lim ? "mal" : ""}">${pct(end)}</div><div class="d">${nom ? `Límite ${lim} %` : SIN_NOMINA}</div></div>
@@ -1422,7 +1437,7 @@ function medidorRatio(r){
    ========================================================= */
 const PRINCIPALES = [["inicio", "Inicio"], ["futuro", "Futuro"], ["pasado", "Pasado"], ["patrimonio", "Patrimonio"]];
 const CON_BANCO = ["inicio", "futuro", "pasado"];   // pestañas donde se elige banco; Patrimonio y Herramientas miran todo el dinero
-const HERRAMIENTAS = [["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["financiacion", "Financiación", "Tasa de esfuerzo y vivienda", true]];
+const HERRAMIENTAS = [["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", true]];
 const TITULOS = Object.fromEntries([...PRINCIPALES, ...HERRAMIENTAS].map(([k, n]) => [k, n]));
 const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion};
 // Direcciones de versiones anteriores, por si hay enlaces guardados
