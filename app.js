@@ -189,6 +189,7 @@ function eventosDe(c, fin){
   const T = C.tarjetas;
   if (T && T.dia_cargo && es(T)) for (const d of ocurrencias(T.dia_cargo, null, desde, fin)){
     const liq = (T.liquidaciones || []).find(l => l.cargo && l.cargo.slice(0, 7) === ym(d));
+    if (liq && liq.cargado) continue;   // ya está en el extracto (el día 5 cae en sábado y se carga antes): no se cuenta dos veces
     if (liq && liq.importe != null) ev.push({fecha: d, concepto: T.nombre, importe: -liq.importe, certeza: "exacto", clase: "gasto", nota: "Liquidación: " + (liq.fuente || ""), origen: "tarjeta"});
     else {
       // v9: sin liquidación, lo ya gastado en el periodo (+ cuotas de aplazado con documento) es el mínimo del cargo: «Por confirmar»
