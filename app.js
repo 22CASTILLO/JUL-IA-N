@@ -40,6 +40,7 @@ const ICO = {
   herramientas: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   comprar: '<path d="M5 7h14l-1.5 11a2 2 0 0 1-2 1.7h-7A2 2 0 0 1 6.5 18z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/>',
   inversiones: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
+  aportacion: '<path d="M12 3v11"/><path d="M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
   financiacion: '<path d="M3 10l9-6 9 6"/><path d="M5 10v9h14v-9"/><path d="M10 19v-5h4v5"/>',
   banco: '<path d="M3 9.5l9-5.5 9 5.5"/><path d="M5 10v8M9.7 10v8M14.3 10v8M19 10v8"/><path d="M3 20h18"/>',
   escudo: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
@@ -927,6 +928,8 @@ function vistaInicio(el){
     h += `<div class="bancos-grid">${R.map(r => tarjetaBanco(r)).join("")}</div>`;
     const K = D.cartera, sem = K && K.plan_mensual ? K.plan_mensual.semaforo : null;
     h += `<button class="tile solo" type="button" data-tab="patrimonio"><div class="n">Fondos y acciones</div><div class="v num">${eur(K && K.totales ? K.totales.valor_total_eur || 0 : 0)}</div><div class="d">${sem ? "Semáforo " + esc(sem) + " · " : ""}detalle y expectativas en Patrimonio</div></button>`;
+    const AP = D.aportacion;   // v13: aportación del mes (aportaciones/modelo_aportacion.py)
+    if (AP && AP.estado !== "sin_datos") h += `<button class="tile solo" type="button" data-tab="aportacion"><div class="n">Aportación del mes</div><div class="v num">${AP.estado === "ensayo" ? "Ensayo · 0 €" : eur((AP.aporte || {}).fondos || 0)}</div><div class="d">${esc(AP.fase_texto)}${AP.provisional ? " · provisional" : ""} · próximo cálculo ${corta(leer(AP.periodo.proximo_calculo))}</div></button>`;
   } else {
     h += tarjetaBanco(R[0]);
   }
@@ -1438,9 +1441,52 @@ function medidorRatio(r){
    ========================================================= */
 const PRINCIPALES = [["inicio", "Inicio"], ["futuro", "Futuro"], ["pasado", "Pasado"], ["patrimonio", "Patrimonio"]];
 const CON_BANCO = ["inicio", "futuro", "pasado"];   // pestañas donde se elige banco; Patrimonio y Herramientas miran todo el dinero
-const HERRAMIENTAS = [["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", true]];
+/* ---------- Aportación del mes (v13, congreso del 06/12/2026) ----------
+   Solo enseña D.aportacion, que calcula aportaciones/modelo_aportacion.py dentro de generar_datos.py con los mismos
+   movimientos y la misma previsión. La app no la recalcula: una regla nueva se cambia en aportaciones/reglas.json. */
+function vistaAportacion(el){
+  const A = D.aportacion;
+  if (!A || A.estado === "sin_datos"){ el.innerHTML = vacio("Aportación del mes", "Aún no hay cálculo. " + esc(((A && A.avisos) || []).join(" "))); return; }
+  const fe = t => t ? corta(leer(t)) + "/" + t.slice(2, 4) : "—";
+  const ens = A.estado === "ensayo", ap = A.aporte || {}, cj = A.caja || {}, pu = A.puntos || {}, ah = A.ahorro || {}, en = A.ensayo || {};
+  const fondos = ens ? en.fondos || 0 : ap.fondos || 0;
+  const fr = cj.colchon_pct != null ? Math.max(0, Math.min(1, cj.colchon_pct)) : 0;
+  const chips = [!A.reglas_confirmadas ? `<span class="chip oro">Propuesta · falta tu CONFIRMO</span>` : "", A.provisional ? `<span class="chip rojo">Provisional</span>` : "", ens ? `<span class="chip">Ensayo</span>` : "", A.freno ? `<span class="chip rojo">Freno</span>` : ""].filter(Boolean).join(" ");
+  const lista = (A.ordenes && A.ordenes.length ? A.ordenes : A.ordenes_ensayo) || [];
+  const fila = (n, v, d) => `<li><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span></li>`;
+  const texto = t => `<li><span class="bf-n">${esc(t)}</span></li>`;
+  const queda = A.fase === 2 ? ap.libre : ens ? en.colchon : ap.colchon;
+  let h = `<div class="heroe panel">
+    <div class="h-top"><div><div class="n">${esc(A.fase_texto)}</div><div class="grande num">${eur(fondos)}</div>
+      <div class="h-sub">${ens ? "a fondos si ya estuvieras en la fase 1 · hoy no se invierte" : "a fondos este mes"} · periodo ${fe(A.periodo.desde)} – ${fe(A.periodo.hasta)}</div></div><div>${chips}</div></div>
+    <div class="h-libre"><span>Ahorro real del periodo<b class="num">${eur(ah.real)}</b></span><span>${A.fase === 2 ? "Libre para vivir" : "Se queda para el colchón"}<b class="num">${eur(queda || 0)}</b></span></div>
+    <div class="h-colchon"><span>Colchón: ${eur(cj.colchon || 0)} de ${eur(cj.colchon_objetivo)}</span><b>${Math.round(fr * 100)} %</b><i style="--f:${(fr * 100).toFixed(1)}%"></i></div>
+  </div>`;
+  h += `<section class="bloque"><h3>Qué hacer${ens ? " (ensayo)" : ""} <span class="chip">Cálculo ${fe(A.periodo.dia_calculo)} · próximo ${fe(A.periodo.proximo_calculo)}</span></h3>
+    ${lista.length ? `<ul class="bc-filas">${lista.map(o => fila(esc(o.fondo), eur(o.importe), `${esc(o.cubo)} · ${esc(o.como)}${o.nota ? " · " + esc(o.nota) : ""}`)).join("")}</ul>`
+      : `<p class="sub">${A.freno ? "Este mes no se aporta: no hay dinero sin bajar del margen para el día a día (freno)." : ens ? "En la fase 0 no se invierte." : "Nada que invertir este mes."}</p>`}
+    <p class="nota">La app propone; las órdenes las das tú en Ibercaja. Después, pasa el justificante al agente de inversiones para que lo apunte en la cartera.</p></section>`;
+  h += `<section class="bloque"><h3>Por qué</h3><ul class="bc-filas">${(A.explicacion || []).map(texto).join("")}</ul></section>`;
+  h += `<section class="bloque"><h3>Puntuación <span class="chip ${pu.manda ? "verde" : ""}">${pu.manda ? "Manda este mes" : "Informativa: solo manda en la fase 2"}</span></h3>
+    <div class="cifras"><div class="tile"><div class="n">Total</div><div class="v num">${pu.total} / 100</div><div class="d">Nivel ${esc(pu.nivel)} (${pu.nivel_pct} %)</div></div>
+      <div class="tile"><div class="n">Tabla</div><div class="d">80 o más → 50 % · 50 a 79 → 35 % · menos de 50 → solo el suelo. Bajar es inmediato; subir, tras 2 cálculos seguidos.</div></div></div>
+    <ul class="bc-filas">${fila("Colchón", pu.colchon + " / 40", "40 con el colchón lleno")}${fila("Nómina cobrada", pu.nomina + " / 20", "al menos el 90 % de las anteriores")}${fila("Familia al día", pu.familia_al_dia + " / 10", (pu.deudas_vencidas || []).length ? "hay plazos vencidos sin marcar como pagados" : "sin plazos vencidos")}${fila("Constancia", pu.constancia + " / 30", "ahorro de los 3 últimos periodos")}</ul></section>`;
+  const ex = ah.extras || {}, nEx = (ex.paga || 0) + (ex.plus || 0) + (ex.variable || 0);
+  h += `<section class="bloque"><h3>Cómo sale el ahorro real</h3><ul class="bc-filas">
+    ${(ah.por_cuenta || []).map(c => fila(esc(c.nombre), eur(c.saldo_fin - c.saldo_inicio), `de ${eur(c.saldo_inicio)} a ${eur(c.saldo_fin)}`)).join("")}
+    ${(ah.ajustes || []).map(x => fila(esc(x.concepto), eur(x.importe), `${fe(x.fecha)} · ${esc(x.motivo)}`)).join("")}
+    ${fila("Ahorro real", eur(ah.real), nEx ? `de ello, pagas extra, plus o variable: ${eur(nEx)}` : "de un cargo de tarjetas al siguiente")}
+    </ul><p class="nota">Periodos anteriores: ${(ah.periodos || []).map(q => `${fe(q.desde)} a ${fe(q.hasta)}: ${eur(q.ordinario)}`).join(" · ")}</p></section>`;
+  const V = A.vivienda || {};
+  h += `<section class="bloque"><h3>Cubo vivienda</h3><ul class="bc-filas">${fila("Estado", V.abierta ? "Abierto" : "Cerrado", V.abierta ? "" : "se abre con la paga extra de julio de 2027")}${fila("Bolsa según la senda", V.bolsa_pct + " %", `a ${String(V.anos_a_compra).replace(".", ",")} años de la compra (06/2034)`)}${fila("Cuota para llegar a 25.000 €", eur(V.cuota_necesaria) + "/mes", "al 2 % anual; se recalcula cada mes")}</ul></section>`;
+  h += `<section class="bloque"><h3>Suelo, tope y caja</h3><ul class="bc-filas">${fila("Suelo", eur(A.suelo.importe), esc(A.suelo.texto))}${fila("Tope", "50 %", "del ahorro del mes; solo el suelo puede pasarlo")}${fila("Día más justo (60 días)", eur(cj.dia_mas_justo), cj.dia_mas_justo_fecha ? "el " + fe(cj.dia_mas_justo_fecha) : "")}${fila("Margen para el día a día", eur(cj.margen_operativo), esc(cj.margen_texto))}</ul><p class="nota">Objetivo del colchón: ${esc(cj.colchon_fuente)}</p></section>`;
+  if ((A.avisos || []).length) h += `<section class="bloque"><h3>Avisos</h3><ul class="bc-filas">${A.avisos.map(texto).join("")}</ul></section>`;
+  el.innerHTML = h;
+}
+
+const HERRAMIENTAS = [["aportacion", "Aportación del mes", "Cuánto va a fondos y al colchón", false], ["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", true]];
 const TITULOS = Object.fromEntries([...PRINCIPALES, ...HERRAMIENTAS].map(([k, n]) => [k, n]));
-const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion};
+const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion, aportacion: vistaAportacion};
 // Direcciones de versiones anteriores, por si hay enlaces guardados
 const ANTIGUAS = {calendario: "futuro", prevision: "futuro", recurrentes: "futuro", movimientos: "pasado", gastos: "pasado", global: "inicio", faltan: "inicio", inversiones: "patrimonio"};
 let ACTUAL = "inicio";
