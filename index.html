@@ -172,7 +172,7 @@ button.tile:hover{border-color:var(--tinta-3)}
 .dos,.mitades,.tres{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .pila{display:flex;flex-direction:column;gap:12px;min-width:0}
 .sub{font-size:14px;color:var(--tinta-2);margin:6px 0 8px}
-.nota{font-size:12px;color:var(--tinta-3);margin-top:8px}
+.nota{font-size:13px;color:var(--tinta-2);margin-top:8px}
 .enlace{font-size:13px;font-weight:700;color:var(--tinta);cursor:pointer;background:none;border:0;padding:0;text-decoration:underline;text-decoration-color:var(--raya);text-underline-offset:3px}
 .enlace:hover{text-decoration-color:var(--tinta)}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;padding:2px 9px;border-radius:10px;background:var(--hoja-2);color:var(--tinta-2);white-space:nowrap}
@@ -623,7 +623,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
   function arrancar(datos){
     window.DATOS = datos;
     document.getElementById("bloqueo").hidden = true;
-    const s = document.createElement("script"); s.src = "app.js?v=8d79cc97f5"; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "app.js?v=034e6d2c24"; document.body.appendChild(s);
   }
   const msg = t => { document.getElementById("bloqueo-msg").textContent = t; };
   (async () => {

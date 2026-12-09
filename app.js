@@ -160,7 +160,7 @@ function ocurrencias(dia, meses, desde, hasta){
 // La «última cuota pasada» se mira con la fecha del dato de la cuenta que la paga.
 const deudaDe = id => C.deudas.find(d => d.id === id);
 function cuotaEn(f, d){
-  if (!f.cuadro) return f.importe;
+  if (!f.cuadro || f.cuadro_vigente === false) return f.importe;   // v15: cuadro caducado → última cuota real
   const deu = deudaDe(f.cuadro), x = deu && deu.cuadro && deu.cuadro.find(x => x.fecha.slice(0, 7) === ym(d));
   return x ? x.cuota : f.importe;
 }
@@ -793,7 +793,7 @@ function veredictoPanel(sel, H){
     const t = T.find(x => !x.cubierto) || T[0], s = t.s, ay = t.ayudas.find(a => a.cubre);
     const otra = ay ? ` Puedes pasarlos desde ${esc(ay.c.nombre)}.` : t.ayudas.length ? ` ${esc(t.ayudas.map(a => a.c.nombre).join(" y "))} no tiene margen para cubrirlo.` : "";
     const todo = s.total > s.falta + 0.005 ? ` Para llegar al ${corta(t.p.fin)} hacen falta ${eur(s.total)}.` : "";
-    return caja("malo", "!", `Faltan ${eur(s.falta)}${MULTI ? " en " + esc(t.c.nombre) : ""} el ${larga(s.primero.fecha)}`,
+    return caja("malo", "!", `Faltan ${eur(s.faltaPrimerDia)}${MULTI ? " en " + esc(t.c.nombre) : ""} el ${larga(s.primero.fecha)}`,   // v15: la cifra de ese día, no la del peor día
       `${s.faltaPrimerDia < s.falta - 0.005 ? `Ese día faltan <b class="num">${eur(s.faltaPrimerDia)}</b> para «${esc(s.primero.concepto)}», y sin más ingresos el hueco llega a <b class="num">${eur(s.falta)}</b>: tenlos ${plazo(s, true)}.` : `Ten <b class="num">${eur(s.falta)}</b> más ${plazo(s, true)} para «${esc(s.primero.concepto)}».${todo}`}${otra}`, iso(s.primero.fecha));
   }
   if (p.min.saldo < 0) return caja("malo", "!", `El ${larga(p.min.fecha)} quedas en ${eur(p.min.saldo)}`, "Mira qué cargos lo provocan.", iso(p.min.fecha));
@@ -832,7 +832,7 @@ function resumenBanco(c, H){
   const estado = !p ? {cls: "neutro", t: "Falta el saldo"}
     : t && t.cubierto && !t.seguro && transferencia(t) ? (x => ({cls: "justo", t: `Recibe ${eur0(x.importe)} el ${corta(x.fecha)}`}))(transferencia(t))
     : t && t.cubierto ? {cls: "justo", t: "Lo cubre la nómina"}
-    : t ? {cls: "malo", t: `Faltan ${eur0(t.s.falta)} el ${corta(t.s.primero.fecha)}`}
+    : t ? {cls: "malo", t: `Faltan ${eur0(t.s.faltaPrimerDia)} el ${corta(t.s.primero.fecha)}`}
     : p.min && p.min.saldo < 0 ? {cls: "malo", t: "Negativo el " + corta(p.min.fecha)}
     : {cls: "bueno", t: "Llega al " + corta(p.fin)};
   return {c, p, entra, sale, lista, pagos, siguiente, tieneTj, tj, deudas, t, estado, sin: ev.filter(e => e.certeza === "sin_importe")};
@@ -864,7 +864,7 @@ function tarjetaBanco(r){
     <ul class="bc-filas">
       ${prox ? `<li data-ev="${EVS.push(prox) - 1}" tabindex="0" role="button" class="tap-f"><span class="bf-n">Próximo movimiento<small>${corta(prox.fecha)} · ${esc(cap(prox.concepto))}</small></span><span class="bf-v num ${prox.importe > 0 ? "positivo" : ""}">${prox.importe == null ? "¿?" : eur(prox.importe, true)}</span>${prox.importe == null ? ETQ_SIN : ""}</li>`
         : fila("Próximo movimiento", "—", "", "Nada previsto")}
-      ${(() => { const T = C.tarjetas, k = T && idCuenta(T) === c.id ? tarjetaEnCurso() : null; return k ? fila("Tarjeta de crédito en curso", eur(k.g), k.g ? ETQ_REAL : "", `${corta(k.ini)}–${corta(k.fin)} · se carga el ${corta(k.cargo)} · ${k.n ? plural(k.n, "compra apuntada", "compras apuntadas") : "sin compras apuntadas"}${k.ult ? " · último envío " + corta(k.ult) : ""}`) : ""; })()}
+      ${(() => { const T = C.tarjetas, k = T && idCuenta(T) === c.id ? tarjetaEnCurso() : null; return k ? fila("Tarjeta de crédito en curso", eur(k.g), k.g ? etq("Por confirmar", "prev") : "", `${corta(k.ini)}–${corta(k.fin)} · se carga el ${corta(k.cargo)} · ${k.n ? plural(k.n, "compra apuntada", "compras apuntadas") : "sin compras apuntadas"}${k.ult ? " · último envío " + corta(k.ult) : ""}`) : ""; })()}
       ${(() => { const d = prevision(240, null, c.id).ev.find(e => e.origen === "devolucion"); return d ? fila("Próxima devolución", eur(d.importe, true), "", corta(d.fecha) + " · " + esc(d.concepto)) : ""; })()}
       ${m ? fila(`Margen hasta el ${corta(p.fin)}`, `<span class="${m.saldo < 0 ? "mal" : "bien"}">${eur(Math.max(0, m.saldo))}</span>`, "", m.saldo < 0 ? `faltan ${eur(-m.saldo)} el ${corta(m.fecha)}` : "lo que puedes gastar sin bajar de 0") : ""}
     </ul>`;
@@ -915,7 +915,7 @@ function vistaInicio(el){
     const libre = r2(enCuentas - L.comprometido), colchon = COLCHON_BASE(), fr = colchon ? Math.max(0, Math.min(1, libre / colchon)) : 0;
     const pos = CON_SALDO.filter(q => q.saldo > 0);
     h += `<div class="heroe b-neutro panel">
-      <div class="n">Ahorro total en tus cuentas ${etq("Real", "real-o")}</div>
+      <div class="n">Saldo en tus cuentas ${etq("Real", "real-o")}</div>
       <div class="grande num">${eur(enCuentas)}</div>
       ${MULTI ? `<div class="h-barra" aria-hidden="true">${pos.map(q => `<i class="${q.cls}" style="flex:${q.saldo}"></i>`).join("")}</div>
       <div class="h-reparto">${CUENTAS.map(q => `<span class="${q.cls}"><span class="pb"></span>${esc(q.nombre)} <b>${q.saldo != null && enCuentas > 0 ? Math.round(q.saldo / enCuentas * 100) + " %" : q.saldo == null ? "¿?" : "0 %"}</b></span>`).join("")}</div>` : ""}
@@ -925,12 +925,11 @@ function vistaInicio(el){
       </div>
       <div class="h-colchon"><span>Colchón base: ${eur(Math.max(0, libre))} de ${eur(colchon)}</span><b>${Math.round(fr * 100)} %</b><i style="--f:${(fr * 100).toFixed(1)}%"></i></div>
     </div>`;
+    h += bloqueMetas();   // v15: las metas, justo debajo del saldo
     h += `<div class="bancos-grid">${R.map(r => tarjetaBanco(r)).join("")}</div>`;
-    const K = D.cartera, sem = K && K.plan_mensual ? K.plan_mensual.semaforo : null;
-    h += `<button class="tile solo" type="button" data-tab="patrimonio"><div class="n">Fondos y acciones</div><div class="v num">${eur(K && K.totales ? K.totales.valor_total_eur || 0 : 0)}</div><div class="d">${sem ? "Semáforo " + esc(sem) + " · " : ""}detalle y expectativas en Patrimonio</div></button>`;
-    const AP = D.aportacion;   // v13: aportación del mes (aportaciones/modelo_aportacion.py)
-    if (AP && AP.estado !== "sin_datos") h += `<button class="tile solo" type="button" data-tab="aportacion"><div class="n">Aportación del mes</div><div class="v num">${AP.estado === "ensayo" ? "Ensayo · 0 €" : eur((AP.aporte || {}).fondos || 0)}</div><div class="d">${esc(AP.fase_texto)}${AP.provisional ? " · provisional" : ""} · próximo cálculo ${corta(leer(AP.periodo.proximo_calculo))}</div></button>`;
-    h += bloqueMetas();
+    const K = D.cartera, AP = D.aportacion;   // v15: fondos y aportación en una sola tarjeta
+    const vF = K && K.totales ? K.totales.valor_total_eur || 0 : 0;
+    h += `<button class="tile solo" type="button" data-tab="${AP && AP.estado !== "sin_datos" ? "aportacion" : "patrimonio"}"><div class="n">Fondos ${vF ? "" : "· aún sin invertir"}</div><div class="v num">${eur(vF)}</div><div class="d">${AP && AP.estado !== "sin_datos" ? esc(AP.fase_texto.split(":")[0]) + " · próximo cálculo " + corta(leer(AP.periodo.proximo_calculo)) : "detalle en Patrimonio"}</div></button>`;
   } else {
     h += tarjetaBanco(R[0]);
   }
@@ -984,7 +983,7 @@ function bloqueCartera(){
 // Se ve el siguiente nivel de cada tipo; los tipos bloqueados aparecen al cumplir el que los abre. Las decide el congreso.
 function bloqueMetas(){
   const M = D.metas; if (!M || !M.tipos) return "";
-  const vis = M.tipos.filter(t => t.visible), bloq = M.tipos.filter(t => !t.visible).length;
+  const vis = M.tipos.filter(t => t.visible && t.valor != null), bloq = M.tipos.length - vis.length;   // v15: sin dato = aún bloqueada
   const fmt = (t, v) => v == null ? "sin dato" : t.unidad === "pct" ? String(Math.round(v * 10) / 10).replace(".", ",") + " %" : eur(v);
   const tarjeta = t => {
     const sig = t.niveles.find(n => !n.cumplido), v = t.valor;
@@ -1001,7 +1000,7 @@ function bloqueMetas(){
       <div><div class="medidor ${fr >= 1 || !sig ? "ok" : fr >= .5 ? "medio" : ""}"><i style="width:${((sig ? fr : 1) * 100).toFixed(1)}%"></i></div>
       <div class="niveles" aria-label="Nivel ${t.cumplidos} de ${t.niveles.length}">${t.niveles.map(n => `<i class="${n.cumplido ? "on" : ""}" title="${esc(n.texto)}"></i>`).join("")}</div></div></div>`;
   };
-  return `<section class="bloque"><h3>Tus metas <span class="chip ${M.logros ? "verde" : ""}">🏆 ${M.logros} de ${M.total}</span></h3>
+  return `<section class="bloque"><h3>Tus metas <span class="chip ${M.logros ? "verde" : ""}">🏆 ${M.logros ? plural(M.logros, "logro", "logros") : "a por el primero"}</span></h3>
     ${M.toca_congreso ? `<p class="sub"><b>Has cumplido metas: es momento de un congreso para poner las siguientes.</b></p>` : ""}
     <div class="metas">${vis.map(tarjeta).join("")}</div>
     <div class="metas-pie"><span>${bloq ? `🔒 ${bloq} metas más aparecen al cumplir las primeras` : "Todas las metas a la vista"}</span><span>Las decide el congreso</span></div></section>`;
@@ -1012,7 +1011,8 @@ function bloqueMetas(){
 const FAM_K = "familia-marcados";
 let FAM = (() => { try { return JSON.parse(localStorage.getItem(FAM_K) || "{}"); } catch(e) { return {}; } })();
 function bloqueFamilia(){
-  const fam = C.deudas.filter(d => d.familia);
+  const prox = d => { const x = (d.plan || []).find(y => !y.pagado) || ((d.plan_propuesto || {}).plazos || [])[0]; return x ? x.fecha : "9999"; };
+  const fam = C.deudas.filter(d => d.familia).sort((a, b) => prox(a) < prox(b) ? -1 : 1);   // la que toca antes, arriba
   if (!fam.length) return "";
   const ini = r2(fam.reduce((a, d) => a + (d.inicial || 0), 0)), viva = r2(fam.reduce((a, d) => a + pendienteDe(d), 0)), dev = r2(ini - viva), fr = ini ? dev / ini : 0;
   const filas = [];
@@ -1029,14 +1029,18 @@ function bloqueFamilia(){
     return `<li class="${f.prop ? "prop" : ""}"><span class="bf-n">${esc(corto(f.d.nombre))}<small>${corta(leer(f.x.fecha))}/${f.x.fecha.slice(2, 4)}${f.x.cuenta ? " · desde " + esc(cuentaDe(f.x.cuenta).nombre) : ""} ${estado}</small></span><span class="bf-v num">${eur(f.x.importe)}</span>${boton}</li>`;
   };
   const resumen = fam.map(d => { const v = pendienteDe(d), p = d.inicial ? r2(d.inicial - v) : 0;
-    return `<li><span class="bf-n">${esc(corto(d.nombre))}<small>${v <= 0 ? "Saldada 🎉 · el agente la quitará" : `devuelto ${eur(p)} de ${eur(d.inicial)}${(d.plan || []).length ? "" : d.plan_propuesto ? " · calendario propuesto, sin confirmar" : " · sin calendario"}`}</small></span><span class="bf-v num">${eur(v)}</span></li>`; }).join("");
+    const sig = (d.plan || []).find(x => !x.pagado);
+    return `<li><span class="bf-n">${esc(corto(d.nombre))}<small>${v <= 0 ? "Saldada 🎉 · el agente la quitará" : sig ? `siguiente: ${eur(sig.importe)} el ${corta(leer(sig.fecha))}` : d.plan_propuesto ? "calendario propuesto, sin confirmar" : "sin calendario"}</small></span><span class="bf-v num">${eur(v)}</span></li>`; }).join("");
   const pr = fam.find(d => d.plan_propuesto);
+  const conf = filas.filter(f => !f.prop), prop = filas.filter(f => f.prop);
   return `<section class="bloque"><h3>Deudas con la familia <span class="chip">${Math.round(fr * 100)} % devuelto</span></h3>
     <div class="colchon-b"><div class="obj-t"><span>${eur(dev)} devueltos de ${eur(ini)}</span><b>${eur(viva)} pendientes</b></div><div class="medidor ok"><i style="width:${(fr * 100).toFixed(1)}%"></i></div></div>
     <ul class="bc-filas">${resumen}</ul>
-    <h3 style="margin-top:14px">Calendario de devoluciones</h3>
-    <ul class="bc-filas fam-plazos">${filas.map(fila).join("")}</ul>
-    <p class="nota">Lo confirmado entra en la previsión de su banco. «Ya lo he pagado» lo recuerda este dispositivo hasta que el agente lo vea en el extracto. ${pr ? esc(pr.plan_propuesto.criterio) + "; lo decides " + esc(pr.plan_propuesto.decide.replace(/^Alberto, /, "")) + "." : ""}</p></section>`;
+    <details class="metodo"><summary>Calendario: ${conf.length} plazos${prop.length ? " + " + prop.length + " propuestos" : ""}</summary>
+      <ul class="bc-filas fam-plazos">${conf.map(fila).join("")}</ul>
+      ${prop.length ? `<p class="nota"><b>Propuesto, sin confirmar:</b> ${esc(pr.plan_propuesto.criterio)}; lo decides ${esc(pr.plan_propuesto.decide.replace(/^Alberto, /, ""))}.</p><ul class="bc-filas fam-plazos">${prop.map(fila).join("")}</ul>` : ""}
+    </details>
+    <p class="nota">«Ya lo he pagado» se guarda solo en este dispositivo hasta que el agente lo vea en el extracto.</p></section>`;
 }
 function vistaPatrimonio(el){
   const P = patrimonio(), L = P.liq, colchon = COLCHON_BASE(), libre = r2(L.enCuentas - L.comprometido), fr = colchon ? Math.max(0, Math.min(1, libre / colchon)) : 0;
@@ -1045,7 +1049,7 @@ function vistaPatrimonio(el){
   const fila2 = (n, v, d, e, cls) => `<li class="${cls || ""}"><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span>${e || ""}</li>`;
   let h = `<div class="heroe b-neutro panel">
       <div class="n">Patrimonio neto</div>
-      <div class="grande num ${P.neto < 0 ? "rojo-h" : ""}">${eur(P.neto)}</div>
+      <div class="grande num">${eur(P.neto)}</div>
       <div class="h-libre"><span>Tienes<b class="num">${eur(P.activos)}</b></span><span>Debes<b class="num">${eur(P.pasivos)}</b></span></div>
     </div>`;
   // Lo que tienes
@@ -1069,7 +1073,7 @@ function vistaPatrimonio(el){
         const sub = d.inicial ? `pagado ${eur(pag)} de ${eur(d.inicial)}${sig ? ` · próximo plazo ${eur(sig.importe)} el ${corta(leer(sig.fecha))}` : pl.length ? "" : " · sin plan todavía"}` : (d.a_fecha ? "a " + corta(leer(d.a_fecha)) : (d.nota || "").slice(0, 80));
         return fila2(esc(d.nombre), eur(d.viva), sub, ETQ_REAL) + (d.inicial ? `<li class="prog"><div class="medidor ok"><i style="width:${(Math.max(0, pag) / d.inicial * 100).toFixed(1)}%"></i></div></li>` : ""); }).join("")}
       ${cs.map(x => { const e = {fecha: x.fecha ? leer(x.fecha) : null}; return fila2(esc(x.nombre), eur(x.importe), x.fecha ? (leer(x.fecha) <= (cuentaDe(idCuenta(x)).base || BASE) ? "vencido, aún sin cargar · reservado" : "el " + corta(e.fecha) + " · reservado") : "sin fecha · reservado", etq(ETQ[x.certeza] || "Exacto", "prev")); }).join("")}
-      ${tj.map(e => fila2("Tarjetas: cargo del " + corta(e.fecha), e.importe == null ? "¿?" : eur(-e.importe), e.importe == null ? "se sabrá con la liquidación · no se suma" : "liquidación emitida · se cobra de la cuenta", e.importe == null ? ETQ_SIN : ETQ_REAL, "tj")).join("")}
+      ${tj.map(e => fila2("Tarjetas: cargo del " + corta(e.fecha), e.importe == null ? "¿?" : eur(-e.importe), e.importe == null ? "se sabrá con la liquidación · no se suma" : e.certeza === "por_confirmar" ? "mínimo: lo ya gastado · sin liquidación todavía" : "liquidación emitida · se cobra de la cuenta", e.importe == null ? ETQ_SIN : e.certeza === "por_confirmar" ? etq("Por confirmar", "prev") : ETQ_REAL, "tj")).join("")}
     </ul></div>`;
   }
   h += `<p class="nota">El cargo de las tarjetas ya está en la previsión de su banco; aquí se enseña para que veas qué debes a cada entidad. No se suma al total de la deuda: lo aplazado sí.</p></section>`;
@@ -1078,8 +1082,7 @@ function vistaPatrimonio(el){
   h += `<section class="bloque"><h3>Colchón base</h3><div class="colchon-b"><div class="obj-t"><span>${eur(Math.max(0, libre))} libres de ${eur(colchon)}</span><b>${Math.round(fr * 100)} %</b></div><div class="medidor ${fr >= 1 ? "ok" : fr >= .5 ? "medio" : ""}"><i style="width:${(fr * 100).toFixed(1)}%"></i></div>
     <p class="nota">${C.reglas.colchon_meses_estable || 3} meses de gastos fijos (${eur(C.reglas.gastos_fijos_mensuales_colchon)} al mes). Libre = lo que hay en tus cuentas menos lo reservado para pagos comprometidos.</p></div></section>`;
   h += bloqueCartera();
-  const esc6 = escaleraExcedente(prevision(HZ()));
-  h += `<section class="bloque"><h3>Qué hacer con lo que sobra <span class="chip">Por orden</span></h3>${esc6.html}</section>`;
+  // v15 (congreso 09/12): «Qué hacer con lo que sobra» fuera; repetía y contradecía colchón, familia y metas
   el.innerHTML = h;
 }
 
@@ -1269,7 +1272,6 @@ function vistaFinanciacion(el){
   if (!hip){ el.innerHTML = bloqueVentajas() + enDesarrollo("Financiación · en desarrollo", "Aquí irán tus ratios y la hipoteca.") + vacio("Sin hipoteca en los datos", "Cuando haya una deuda con cuadro de amortización, aquí verás las cuotas."); return; }
   el.innerHTML = `
     ${bloqueVentajas()}
-    ${enDesarrollo("Financiación · en desarrollo", "Aquí calcularemos cuándo puedes volver a financiar una casa o un piso, con un scoring como el de los bancos y tu tasa de esfuerzo. Por ahora, tus ratios reales y la hipoteca.")}
     <div class="cifras">
       <div class="tile ${end > lim ? "alerta" : ""}"><div class="n">Tasa de esfuerzo</div><div class="v num ${end > lim ? "mal" : ""}">${pct(end)}</div><div class="d">${nom ? `Límite ${lim} %` : SIN_NOMINA}</div></div>
       <div class="tile"><div class="n">Cuota libre hasta el ${lim} %</div><div class="v num ${libre < 0 ? "mal" : ""}">${libre == null ? "—" : eur0(libre) + `<span class="tenue" style="font-size:14px">/mes</span>`}</div><div class="d">${nom ? "Con tus ingresos fijos de hoy" : SIN_NOMINA}</div></div>
@@ -1280,11 +1282,9 @@ function vistaFinanciacion(el){
       <div class="bloque"><h3>Hipoteca: próximas cuotas <span class="chip">TAE ${String(hip.tae_pct).replace(".", ",")} %</span></h3>
         <div class="envuelve"><table><thead><tr><th>Fecha</th><th class="der">Cuota</th><th class="der">Capital</th><th class="der">Intereses</th><th class="der">Pendiente</th></tr></thead><tbody>
         ${sig.map(x => `<tr><td class="num">${corta(leer(x.fecha))}/${x.fecha.slice(2, 4)}</td><td class="der num"><b>${eur(x.cuota)}</b></td><td class="der num">${eur(x.amortizacion)}</td><td class="der num tenue">${eur(x.intereses)}</td><td class="der num">${eur0(x.pendiente)}</td></tr>`).join("")}
-        </tbody></table></div><p class="nota">${esc(hip.fuente || "")}</p></div>
+        </tbody></table></div><p class="nota">${esc(hip.fuente || "")}${C.fijos.some(f => f.cuadro === hip.id && f.cuadro_vigente === false) ? ". Ojo: es el cuadro de empleado; desde el 15/12 la cuota cambia y aún no está comunicada. La previsión usa la última cuota real" : ""}</p></div>
       <div class="pila">
         <div class="bloque"><h3>Tus ratios</h3>${ratios.map(medidorRatio).join("")}</div>
-        ${proximo("¿Cuándo puedo volver a financiar?", "Fecha estimada según tu ahorro, la entrada necesaria y tu tasa de esfuerzo.")}
-        ${proximo("Scoring bancario", "Cómo te vería un banco: estabilidad, endeudamiento, ahorro y colchón.")}
       </div>
     </div>`;
 }
@@ -1521,7 +1521,7 @@ function vistaAportacion(el){
     <div class="h-top"><div><div class="n">${esc(A.fase_texto)}</div><div class="grande num">${eur(fondos)}</div>
       <div class="h-sub">${ens ? "a fondos si ya estuvieras en la fase 1 · hoy no se invierte" : "a fondos este mes"} · periodo ${fe(A.periodo.desde)} – ${fe(A.periodo.hasta)}</div></div><div>${chips}</div></div>
     <div class="h-libre"><span>Ahorro real del periodo<b class="num">${eur(ah.real)}</b></span><span>${A.fase === 2 ? "Libre para vivir" : "Se queda para el colchón"}<b class="num">${eur(queda || 0)}</b></span></div>
-    <div class="h-colchon"><span>Colchón: ${eur(cj.colchon || 0)} de ${eur(cj.colchon_objetivo)}</span><b>${Math.round(fr * 100)} %</b><i style="--f:${(fr * 100).toFixed(1)}%"></i></div>
+    <div class="h-colchon"><span>Colchón de inversión: ${eur(cj.colchon || 0)} de ${eur(cj.colchon_objetivo)}</span><b>${Math.round(fr * 100)} %</b><i style="--f:${(fr * 100).toFixed(1)}%"></i></div>
   </div>`;
   h += `<section class="bloque"><h3>Qué hacer${ens ? " (ensayo)" : ""} <span class="chip">Cálculo ${fe(A.periodo.dia_calculo)} · próximo ${fe(A.periodo.proximo_calculo)}</span></h3>
     ${lista.length ? `<ul class="bc-filas">${lista.map(o => fila(esc(o.fondo), eur(o.importe), `${esc(o.cubo)} · ${esc(o.como)}${o.nota ? " · " + esc(o.nota) : ""}`)).join("")}</ul>`
