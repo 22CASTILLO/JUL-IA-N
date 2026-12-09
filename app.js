@@ -930,6 +930,7 @@ function vistaInicio(el){
     h += `<button class="tile solo" type="button" data-tab="patrimonio"><div class="n">Fondos y acciones</div><div class="v num">${eur(K && K.totales ? K.totales.valor_total_eur || 0 : 0)}</div><div class="d">${sem ? "Semáforo " + esc(sem) + " · " : ""}detalle y expectativas en Patrimonio</div></button>`;
     const AP = D.aportacion;   // v13: aportación del mes (aportaciones/modelo_aportacion.py)
     if (AP && AP.estado !== "sin_datos") h += `<button class="tile solo" type="button" data-tab="aportacion"><div class="n">Aportación del mes</div><div class="v num">${AP.estado === "ensayo" ? "Ensayo · 0 €" : eur((AP.aporte || {}).fondos || 0)}</div><div class="d">${esc(AP.fase_texto)}${AP.provisional ? " · provisional" : ""} · próximo cálculo ${corta(leer(AP.periodo.proximo_calculo))}</div></button>`;
+    h += bloqueMetas();
   } else {
     h += tarjetaBanco(R[0]);
   }
@@ -978,9 +979,68 @@ function bloqueCartera(){
     : `<p class="sub">Aún no hay expectativas. Pídeselas al agente de inversiones: las deja en inversiones/cartera/expectativas.json y aparecen aquí al regenerar los datos.</p>`}</details>`;
   return h + `<p class="nota">Datos reales de la cartera del agente de inversiones (cartera.py), sin recalcular.</p></section>`;
 }
+
+// METAS (v14, 08/12/2026): las calcula generar_datos.py (calcular_metas) con datos reales; la app solo las enseña.
+// Se ve el siguiente nivel de cada tipo; los tipos bloqueados aparecen al cumplir el que los abre. Las decide el congreso.
+function bloqueMetas(){
+  const M = D.metas; if (!M || !M.tipos) return "";
+  const vis = M.tipos.filter(t => t.visible), bloq = M.tipos.filter(t => !t.visible).length;
+  const fmt = (t, v) => v == null ? "sin dato" : t.unidad === "pct" ? String(Math.round(v * 10) / 10).replace(".", ",") + " %" : eur(v);
+  const tarjeta = t => {
+    const sig = t.niveles.find(n => !n.cumplido), v = t.valor;
+    let fr = 0, falta = "";
+    if (sig && v != null && sig.objetivo != null){
+      if (t.menor_es_mejor){ fr = v > 0 ? Math.min(1, sig.objetivo / v) : 1; falta = `te sobran ${String(Math.round((v - sig.objetivo) * 10) / 10).replace(".", ",")} puntos`; }
+      else if (sig.objetivo > 0){ fr = Math.max(0, Math.min(1, v / sig.objetivo)); falta = `te faltan ${fmt(t, r2(sig.objetivo - v))}`; }
+      else { fr = v >= sig.objetivo ? 1 : 0; falta = `te faltan ${fmt(t, r2(sig.objetivo - v))}`; }
+    }
+    const animo = !sig ? "¡Completada! Toca congreso para la siguiente" : v == null ? esc(t.valor_texto) : fr >= .75 ? "¡Ya casi! " + falta : fr >= .4 ? "Vas por buen camino: " + falta : falta;
+    return `<div class="meta ${sig ? "" : "hecha"}"><span class="mi-ic" aria-hidden="true">${t.icono || "🎯"}</span>
+      <div class="mt"><span>${esc(sig ? sig.texto : t.nombre)}</span><small>${fmt(t, v)}</small></div>
+      <div class="ms">${esc(t.nombre)} · ${animo}</div>
+      <div><div class="medidor ${fr >= 1 || !sig ? "ok" : fr >= .5 ? "medio" : ""}"><i style="width:${((sig ? fr : 1) * 100).toFixed(1)}%"></i></div>
+      <div class="niveles" aria-label="Nivel ${t.cumplidos} de ${t.niveles.length}">${t.niveles.map(n => `<i class="${n.cumplido ? "on" : ""}" title="${esc(n.texto)}"></i>`).join("")}</div></div></div>`;
+  };
+  return `<section class="bloque"><h3>Tus metas <span class="chip ${M.logros ? "verde" : ""}">🏆 ${M.logros} de ${M.total}</span></h3>
+    ${M.toca_congreso ? `<p class="sub"><b>Has cumplido metas: es momento de un congreso para poner las siguientes.</b></p>` : ""}
+    <div class="metas">${vis.map(tarjeta).join("")}</div>
+    <div class="metas-pie"><span>${bloq ? `🔒 ${bloq} metas más aparecen al cumplir las primeras` : "Todas las metas a la vista"}</span><span>Las decide el congreso</span></div></section>`;
+}
+
+// DEUDAS CON LA FAMILIA (v14): calendario de devoluciones. «Pagado» lo pone el agente al verlo en el extracto;
+// «Ya lo he pagado» solo lo recuerda este dispositivo hasta que el agente lo confirma. Lo propuesto no entra en la previsión.
+const FAM_K = "familia-marcados";
+let FAM = (() => { try { return JSON.parse(localStorage.getItem(FAM_K) || "{}"); } catch(e) { return {}; } })();
+function bloqueFamilia(){
+  const fam = C.deudas.filter(d => d.familia);
+  if (!fam.length) return "";
+  const ini = r2(fam.reduce((a, d) => a + (d.inicial || 0), 0)), viva = r2(fam.reduce((a, d) => a + pendienteDe(d), 0)), dev = r2(ini - viva), fr = ini ? dev / ini : 0;
+  const filas = [];
+  fam.forEach(d => {
+    (d.plan || []).forEach((x, i) => filas.push({d, x, i, prop: false}));
+    ((d.plan_propuesto || {}).plazos || []).forEach((x, i) => filas.push({d, x, i, prop: true}));
+  });
+  filas.sort((a, b) => a.x.fecha < b.x.fecha ? -1 : 1);
+  const corto = n => { const t = n.replace(/^Devolución a mi /, "").replace(/ \(.*\)$/, ""); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const fila = f => {
+    const k = f.d.id + "|" + f.i, marcado = !f.prop && FAM[k], vencido = !f.prop && !f.x.pagado && leer(f.x.fecha) <= BASE;
+    const estado = f.x.pagado ? etq("Pagado", "real-o") : f.prop ? etq("Propuesta", "hip") : marcado ? etq("Marcado por ti", "prev") : vencido ? `<span class="chip rojo">Vencido</span>` : "";
+    const boton = f.prop || f.x.pagado ? "" : `<button class="fam-b ${marcado ? "on" : ""}" type="button" data-famark="${esc(k)}">${marcado ? "✓ Pagado" : "Ya lo he pagado"}</button>`;
+    return `<li class="${f.prop ? "prop" : ""}"><span class="bf-n">${esc(corto(f.d.nombre))}<small>${corta(leer(f.x.fecha))}/${f.x.fecha.slice(2, 4)}${f.x.cuenta ? " · desde " + esc(cuentaDe(f.x.cuenta).nombre) : ""} ${estado}</small></span><span class="bf-v num">${eur(f.x.importe)}</span>${boton}</li>`;
+  };
+  const resumen = fam.map(d => { const v = pendienteDe(d), p = d.inicial ? r2(d.inicial - v) : 0;
+    return `<li><span class="bf-n">${esc(corto(d.nombre))}<small>${v <= 0 ? "Saldada 🎉 · el agente la quitará" : `devuelto ${eur(p)} de ${eur(d.inicial)}${(d.plan || []).length ? "" : d.plan_propuesto ? " · calendario propuesto, sin confirmar" : " · sin calendario"}`}</small></span><span class="bf-v num">${eur(v)}</span></li>`; }).join("");
+  const pr = fam.find(d => d.plan_propuesto);
+  return `<section class="bloque"><h3>Deudas con la familia <span class="chip">${Math.round(fr * 100)} % devuelto</span></h3>
+    <div class="colchon-b"><div class="obj-t"><span>${eur(dev)} devueltos de ${eur(ini)}</span><b>${eur(viva)} pendientes</b></div><div class="medidor ok"><i style="width:${(fr * 100).toFixed(1)}%"></i></div></div>
+    <ul class="bc-filas">${resumen}</ul>
+    <h3 style="margin-top:14px">Calendario de devoluciones</h3>
+    <ul class="bc-filas fam-plazos">${filas.map(fila).join("")}</ul>
+    <p class="nota">Lo confirmado entra en la previsión de su banco. «Ya lo he pagado» lo recuerda este dispositivo hasta que el agente lo vea en el extracto. ${pr ? esc(pr.plan_propuesto.criterio) + "; lo decides " + esc(pr.plan_propuesto.decide.replace(/^Alberto, /, "")) + "." : ""}</p></section>`;
+}
 function vistaPatrimonio(el){
   const P = patrimonio(), L = P.liq, colchon = COLCHON_BASE(), libre = r2(L.enCuentas - L.comprometido), fr = colchon ? Math.max(0, Math.min(1, libre / colchon)) : 0;
-  const deudaDeBanco = id => P.deudas.filter(d => (d.cuenta || "_sin") === id);
+  const deudaDeBanco = id => P.deudas.filter(d => (d.cuenta || "_sin") === id && !d.familia);   // v14: la familia va en su propio bloque
   const comprometidos = id => C.pendientes.filter(x => x.importe != null && x.clase !== "cobro" && idCuenta(x) === id);
   const fila2 = (n, v, d, e, cls) => `<li class="${cls || ""}"><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}</span>${e || ""}</li>`;
   let h = `<div class="heroe b-neutro panel">
@@ -1013,6 +1073,7 @@ function vistaPatrimonio(el){
     </ul></div>`;
   }
   h += `<p class="nota">El cargo de las tarjetas ya está en la previsión de su banco; aquí se enseña para que veas qué debes a cada entidad. No se suma al total de la deuda: lo aplazado sí.</p></section>`;
+  h += bloqueFamilia();
   // Colchón
   h += `<section class="bloque"><h3>Colchón base</h3><div class="colchon-b"><div class="obj-t"><span>${eur(Math.max(0, libre))} libres de ${eur(colchon)}</span><b>${Math.round(fr * 100)} %</b></div><div class="medidor ${fr >= 1 ? "ok" : fr >= .5 ? "medio" : ""}"><i style="width:${(fr * 100).toFixed(1)}%"></i></div>
     <p class="nota">${C.reglas.colchon_meses_estable || 3} meses de gastos fijos (${eur(C.reglas.gastos_fijos_mensuales_colchon)} al mes). Libre = lo que hay en tus cuentas menos lo reservado para pagos comprometidos.</p></div></section>`;
@@ -1469,7 +1530,7 @@ function vistaAportacion(el){
   h += `<section class="bloque"><h3>Por qué</h3><ul class="bc-filas">${(A.explicacion || []).map(texto).join("")}</ul></section>`;
   h += `<section class="bloque"><h3>Puntuación <span class="chip ${pu.manda ? "verde" : ""}">${pu.manda ? "Manda este mes" : "Informativa: solo manda en la fase 2"}</span></h3>
     <div class="cifras"><div class="tile"><div class="n">Total</div><div class="v num">${pu.total} / 100</div><div class="d">Nivel ${esc(pu.nivel)} (${pu.nivel_pct} %)</div></div>
-      <div class="tile"><div class="n">Tabla</div><div class="d">80 o más → 50 % · 50 a 79 → 35 % · menos de 50 → solo el suelo. Bajar es inmediato; subir, tras 2 cálculos seguidos.</div></div></div>
+      <div class="tile"><div class="n">Tabla</div><div class="d">90 o más → 75 % · 80 a 89 → 50 % · 50 a 79 → 35 % · menos de 50 → solo el suelo. Bajar es inmediato; subir, tras 2 cálculos seguidos.</div></div></div>
     <ul class="bc-filas">${fila("Colchón", pu.colchon + " / 40", "40 con el colchón lleno")}${fila("Nómina cobrada", pu.nomina + " / 20", "al menos el 90 % de las anteriores")}${fila("Familia al día", pu.familia_al_dia + " / 10", (pu.deudas_vencidas || []).length ? "hay plazos vencidos sin marcar como pagados" : "sin plazos vencidos")}${fila("Constancia", pu.constancia + " / 30", "ahorro de los 3 últimos periodos")}</ul></section>`;
   const ex = ah.extras || {}, nEx = (ex.paga || 0) + (ex.plus || 0) + (ex.variable || 0);
   h += `<section class="bloque"><h3>Cómo sale el ahorro real</h3><ul class="bc-filas">
@@ -1479,7 +1540,7 @@ function vistaAportacion(el){
     </ul><p class="nota">Periodos anteriores: ${(ah.periodos || []).map(q => `${fe(q.desde)} a ${fe(q.hasta)}: ${eur(q.ordinario)}`).join(" · ")}</p></section>`;
   const V = A.vivienda || {};
   h += `<section class="bloque"><h3>Cubo vivienda</h3><ul class="bc-filas">${fila("Estado", V.abierta ? "Abierto" : "Cerrado", V.abierta ? "" : "se abre con la paga extra de julio de 2027")}${fila("Bolsa según la senda", V.bolsa_pct + " %", `a ${String(V.anos_a_compra).replace(".", ",")} años de la compra (06/2034)`)}${fila("Cuota para llegar a 25.000 €", eur(V.cuota_necesaria) + "/mes", "al 2 % anual; se recalcula cada mes")}</ul></section>`;
-  h += `<section class="bloque"><h3>Suelo, tope y caja</h3><ul class="bc-filas">${fila("Suelo", eur(A.suelo.importe), esc(A.suelo.texto))}${fila("Tope", "50 %", "del ahorro del mes; solo el suelo puede pasarlo")}${fila("Día más justo (60 días)", eur(cj.dia_mas_justo), cj.dia_mas_justo_fecha ? "el " + fe(cj.dia_mas_justo_fecha) : "")}${fila("Margen para el día a día", eur(cj.margen_operativo), esc(cj.margen_texto))}</ul><p class="nota">Objetivo del colchón: ${esc(cj.colchon_fuente)}</p></section>`;
+  h += `<section class="bloque"><h3>Suelo, tope y caja</h3><ul class="bc-filas">${fila("Suelo", eur(A.suelo.importe), esc(A.suelo.texto))}${fila("Tope", "75 %", "del ahorro del mes; solo el suelo puede pasarlo")}${fila("Día más justo (60 días)", eur(cj.dia_mas_justo), cj.dia_mas_justo_fecha ? "el " + fe(cj.dia_mas_justo_fecha) : "")}${fila("Margen para el día a día", eur(cj.margen_operativo), esc(cj.margen_texto))}</ul><p class="nota">Objetivo del colchón: ${esc(cj.colchon_fuente)}</p></section>`;
   if ((A.avisos || []).length) h += `<section class="bloque"><h3>Avisos</h3><ul class="bc-filas">${A.avisos.map(texto).join("")}</ul></section>`;
   el.innerHTML = h;
 }
@@ -1564,6 +1625,7 @@ if (!D || !C || !PRI || !PRI.movs.length){
     const vb = e.target.closest("[data-verbanco]"); if (vb){ ESTADO.cuenta = vb.dataset.verbanco; ESTADO.diaSel = null; ESTADO.futuro = "lista"; guardar(); if (ACTUAL === "futuro") pintar(); else location.hash = "futuro"; window.scrollTo(0, 0); return; }
     const ird = e.target.closest("[data-irdia]"); if (ird){ const k = ird.dataset.irdia; cerrarHoja(); ESTADO.mesCal = k.slice(0, 7); ESTADO.diaSel = k; ESTADO.futuro = "calendario"; guardar(); if (ACTUAL === "futuro") pintar(); else location.hash = "futuro"; window.scrollTo(0, 0); return; }
     if (e.target.closest("[data-herr]")){ hojaHerramientas(); return; }
+    const fm = e.target.closest("[data-famark]"); if (fm){ const k = fm.dataset.famark; if (FAM[k]) delete FAM[k]; else FAM[k] = new Date().toISOString().slice(0, 10); try { localStorage.setItem(FAM_K, JSON.stringify(FAM)); } catch(err) {} pintar(); return; }
     const t = e.target.closest("[data-tab],[data-ir]"); if (t){ cerrarHoja(); const k = t.dataset.tab || t.dataset.ir; if (k === ACTUAL){ pintar(); window.scrollTo(0, 0); } else location.hash = k; return; }
     const cu = e.target.closest("[data-cuenta]"); if (cu){ ESTADO.cuenta = cu.dataset.cuenta; ESTADO.verTodos = false; ESTADO.diaSel = null; ESTADO.filtro = {cat: "", q: "", tipo: ""}; pintar(); window.scrollTo(0, 0); return; }
     const h = e.target.closest("[data-horizonte]"); if (h){ ESTADO.horizonte = +h.dataset.horizonte; guardar(); pintar(); return; }
