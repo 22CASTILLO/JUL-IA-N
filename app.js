@@ -118,6 +118,13 @@ for (const m of MOVS){
   m.cat = categorizar(m);
   m.tipo = m.cat === "sin_categoria" ? (m.importe > 0 ? "ingreso" : "gasto") : CAT[m.cat].tipo;
 }
+// v16 · Nombre claro: si el concepto del extracto encaja con un fijo de config.json (su patrón, mismo signo y misma cuenta),
+// se enseña el nombre del fijo y el concepto original debajo. Solo cambia lo que se lee: ningún importe ni categoría.
+const FIJOS_RE = (C.fijos || []).filter(f => f.patron).map(f => { try { return {re: new RegExp(f.patron, "i"), f}; } catch(e){ return null; } }).filter(Boolean);
+for (const m of MOVS){
+  const x = FIJOS_RE.find(({re, f}) => re.test(m.concepto) && Math.sign(m.importe) === (f.tipo === "ingreso" ? 1 : -1) && (!f.cuenta || f.cuenta === m.cuenta));
+  m.alias = x ? x.f.nombre : null;
+}
 
 // --- Resumen por mes: ingresos y gastos corrientes (sin movimientos entre cuentas propias ni la compra del piso).
 // sel = "todas" o el id de una cuenta. porCta guarda lo mismo separado por banco.
@@ -1104,16 +1111,16 @@ function vistaPasado(el){
   const nDias = todo ? entre(primera, ultima) + 1 : (m.completo ? m.finMes.getDate() : m.hasta.getDate());
   const delPeriodo = movs.filter(x => todo || x.fecha.startsWith(m.k));
   const comercios = {};
-  for (const x of delPeriodo.filter(x => x.tipo === "gasto" && x.importe < 0)){ const k = x.concepto.replace(/\d{3,}/g, "").replace(/\s+/g, " ").trim(); comercios[k] = r2((comercios[k] || 0) - x.importe); }
+  for (const x of delPeriodo.filter(x => x.tipo === "gasto" && x.importe < 0)){ const k = cap(x.concepto.replace(/\d{3,}/g, "").replace(/\s+/g, " ").trim()); const k2 = x.alias || k; comercios[k2] = r2((comercios[k2] || 0) - x.importe); }
   const top = Object.entries(comercios).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const F = ESTADO.filtro;
-  const lista = delPeriodo.filter(x => (!F.cat || x.cat === F.cat) && (!F.tipo || x.tipo === F.tipo) && (!F.q || x.concepto.toLowerCase().includes(F.q.toLowerCase()))).slice().reverse();
+  const lista = delPeriodo.filter(x => (!F.cat || x.cat === F.cat) && (!F.tipo || x.tipo === F.tipo) && (!F.q || (x.concepto + " " + (x.alias || "")).toLowerCase().includes(F.q.toLowerCase()))).slice().reverse();
   let filas = "", diaAnt = "";
   const filtrando = F.cat || F.tipo || F.q, corte = ESTADO.verTodos || filtrando ? lista.length : 15;
   for (const x of lista.slice(0, corte)){
     if (x.fecha !== diaAnt){ filas += `<li class="dia-sep"><span>${esc(larga(x.f))}</span>${conBanco ? "" : `<span class="num">Saldo ${eur(x.saldo)}</span>`}</li>`; diaAnt = x.fecha; }
     const t = x.tipo === "ingreso" ? "ing" : x.tipo === "gasto" ? "gas" : "ven", q = cuentaDe(x.cuenta);
-    filas += `<li class="mov ${t}"><span class="mi" aria-hidden="true">${t === "ing" ? "↑" : t === "gas" ? "↓" : "↔"}</span><span class="mc"><span class="mn">${esc(cap(x.concepto))}</span><span class="ms">${conBanco ? punto(q) + esc(q.nombre) + " · " : ""}${esc(CAT[x.cat].nombre)}</span></span><span class="mv"><b class="num ${x.importe > 0 ? "positivo" : ""}">${eur(x.importe, true)}</b></span></li>`;
+    filas += `<li class="mov ${t}"><span class="mi" aria-hidden="true">${t === "ing" ? "↑" : t === "gas" ? "↓" : "↔"}</span><span class="mc"><span class="mn">${esc(x.alias || cap(x.concepto))}</span><span class="ms">${conBanco ? punto(q) + esc(q.nombre) + " · " : ""}${esc(CAT[x.cat].nombre)}${x.alias ? " · " + esc(cap(x.concepto)) : ""}</span></span><span class="mv"><b class="num ${x.importe > 0 ? "positivo" : ""}">${eur(x.importe, true)}</b></span></li>`;
   }
   const hist = historia(sel), conGastos = bancos.filter(b => b.gastos > 0), maxCat = cats.length ? cats[0][1] : 1;
   const barra = ([k, v]) => { const segs = bancos.map(b => ({q: b.q, v: r2(b.porCat[k] || 0)})).filter(s => s.v > 0);
@@ -1123,7 +1130,7 @@ function vistaPasado(el){
     + (resto.length ? `<details class="mas"><summary>${resto.length} categorías más · ${eur0(resto.reduce((a, [, v]) => a + v, 0))}</summary><div class="barras">${resto.map(barra).join("")}</div></details>` : "");
   const nombrePeriodo = todo ? "todo el periodo" : mesCorto(m.k).toLowerCase();
   el.innerHTML = `
-    <div class="controles">${seg("mespas", Object.fromEntries([...meses.map(x => [x.k, mesCorto(x.k) + (x.completo ? "" : "*")]), ["todo", "Todo"]]), ESTADO.mesPasado)}
+    <div class="controles">${seg("mespas", Object.fromEntries([...meses.map(x => [x.k, mesCorto(x.k).slice(0, 3) + (x.completo ? "" : "*")]), ["todo", "Todo"]]), ESTADO.mesPasado)}
       <span class="tenue" style="font-size:13px">${todo ? "Del " + corta(primera) + " al " + corta(ultima) : m.completo ? "Mes completo" : "* Hasta el " + corta(m.hasta)}</span></div>
     <div class="tile solo ${res < 0 ? "alerta" : ""}"><div class="n">${todo ? "Todo el periodo" : mesCorto(m.k)}</div><div class="v num ${res < 0 ? "mal" : "bien"}">${eur(res, true)}</div><div class="d">Entró ${eur0(ing)} · salió ${eur0(gas)}</div></div>
     ${conBanco ? `<div class="bloque"><h3>Por banco <span class="chip">Gastos de ${nombrePeriodo}</span></h3>
@@ -1210,18 +1217,22 @@ function vistaFuturo(el){
   const otras = todas && CON_SALDO.length > 1 ? CON_SALDO.map(q => ({c: q, p: prevision(H, null, q.id)})) : null;
   const colchon = todas || !MULTI, opc = {color: c ? c.col : null, relleno: c ? c.suave : null, otras, colchon};
   let lista = "", mesAnt = "";
-  for (const e of p.ev){ const k = ym(e.fecha); if (k !== mesAnt){ lista += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; } lista += tocable(filaMov(e, true, conBanco), e); }
+  // v16: Futuro más corto. A la vista, el próximo mes y siempre hasta el primer día en que una cuenta se queda corta; el resto, con un botón
+  const hastaF = T.reduce((d, t) => t.s.primero.fecha > d ? t.s.primero.fecha : d, sumar(HOY > BASE ? HOY : BASE, 31));
+  const evs = ESTADO.verFuturo ? p.ev : p.ev.filter(e => e.fecha <= hastaF);
+  for (const e of evs){ const k = ym(e.fecha); if (k !== mesAnt){ lista += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; } lista += tocable(filaMov(e, true, conBanco), e); }
+  const masF = p.ev.length > evs.length ? `<button class="enlace" type="button" data-verfuturo style="margin-top:10px">Ver los ${p.ev.length} movimientos previstos</button>` : "";
   const pend = C.pendientes.filter(x => enSel(x, sel)), venc = C.vencimientos.filter(x => enSel(x, sel)), fijos = listaFijos(sel, largo);
   const bancoDe = x => conBanco ? punto(cuentaDe(idCuenta(x))) + esc(cuentaDe(idCuenta(x)).nombre) + " · " : "";
   el.innerHTML = `
     <div class="controles"><span class="n tenue">Mirar</span>${selectorHorizonte()}</div>
     ${veredictoPanel(sel, HZ())}
     ${p.min ? `<figure class="grafico"><div class="tit">Saldo previsto${c ? " en " + esc(c.nombre) : ""}</div>${leyendaSaldo(opc)}<div class="hueco"></div></figure>` : vacio(`Falta el saldo de ${esc(c ? c.nombre : "la cuenta")}`, "Dile al agente cuánto hay y a qué fecha, o pásale el extracto, y aquí saldrá la previsión.")}
-    ${todas && MULTI ? tablaSuma(CUENTAS.map(q => resumenBanco(q, H)), H) : ""}
+    ${todas && MULTI ? `<details class="metodo"><summary>Banco a banco y en total · ${H} días</summary><div style="margin-top:10px">${tablaSuma(CUENTAS.map(q => resumenBanco(q, H)), H)}</div></details>` : ""}
     <div class="fila-tit"><span style="font-weight:800;font-size:18px">Lo que viene</span>${seg("modo", {lista: "Lista", calendario: "Calendario"}, ESTADO.futuro)}</div>
-    ${ESTADO.futuro === "calendario" ? htmlCalendario(sel) : `<div class="bloque"><ul class="movs">${lista || `<li class="sub">Nada previsto en ${H} días.</li>`}</ul>
+    ${ESTADO.futuro === "calendario" ? htmlCalendario(sel) : `<div class="bloque"><ul class="movs">${lista || `<li class="sub">Nada previsto en ${H} días.</li>`}</ul>${masF}
       <p class="nota">Solo resta importes reales. Lo que no tiene cifra sale con «¿?» y no se resta. Si un día cae en fin de semana, pasa al lunes.${conBanco ? " La cifra pequeña es el total de tus cuentas después de cada movimiento." : ""}</p></div>`}
-    <div class="dos">
+    <details class="metodo"><summary>Lo fijo de cada mes, pendientes y vencimientos</summary><div class="dos" style="margin-top:10px">
       <div class="bloque"><h3>Cada mes</h3>${fijos ? `<ul class="movs">${fijos}</ul>` : `<p class="sub">Nada fijo todavía.</p>`}</div>
       <div class="pila">
         <div class="bloque"><h3>Pagos y cobros pendientes</h3>${pend.length ? `<ul class="movs">
@@ -1233,7 +1244,7 @@ function vistaFuturo(el){
             return `<li class="mov ${x.es_cargo ? "gas" : "ven"}"><span class="fd">${d ? `<b>${d.getDate()}</b>${MESES[d.getMonth()]} ${String(d.getFullYear()).slice(2)}` : "—"}</span><span class="mi" aria-hidden="true">${x.es_cargo ? "↓" : "◇"}</span><span class="mc"><span class="mn">${esc(x.nombre.replace(/^Renovación del /, "Renovación "))}</span><span class="ms">${rev ? "Revisar desde el " + corta(rev) + "/" + String(rev.getFullYear()).slice(2) : ""}${x.entidad ? (rev ? " · " : "") + esc(x.entidad) : ""}${x.es_cargo && x.certeza ? ETQ[x.certeza] : ""}</span></span><span class="mv"><b class="num">${x.importe != null ? eur(-x.importe) : x.es_cargo ? "¿?" : ""}</b></span></li>`; }).join("")}
         </ul>` : `<p class="sub">Ninguno${c ? " en " + esc(c.nombre) : ""}.</p>`}</div>
       </div>
-    </div>`;
+    </div></details>`;
   if (p.min) graficoSaldo(el.querySelector(".hueco"), p, opc);
 }
 
@@ -1631,6 +1642,7 @@ if (!D || !C || !PRI || !PRI.movs.length){
     const h = e.target.closest("[data-horizonte]"); if (h){ ESTADO.horizonte = +h.dataset.horizonte; guardar(); pintar(); return; }
     const mo = e.target.closest("[data-modo]"); if (mo){ ESTADO.futuro = mo.dataset.modo; guardar(); pintar(); return; }
     if (e.target.closest("[data-vertodos]")){ ESTADO.verTodos = true; pintar(); return; }
+    if (e.target.closest("[data-verfuturo]")){ ESTADO.verFuturo = true; pintar(); return; }
     const mp = e.target.closest("[data-mespas]"); if (mp){ ESTADO.mesPasado = mp.dataset.mespas; ESTADO.filtro.cat = ""; ESTADO.verTodos = false; pintar(); return; }
     const c = e.target.closest("[data-cal]"); if (c){
       if (c.dataset.cal === "hoy") ESTADO.mesCal = ym(HOY);

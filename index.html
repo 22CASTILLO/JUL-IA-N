@@ -12,6 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icono-180.png">
 <title>Finanzas de Alberto</title>
+<meta name="claude:search" content="App personal de finanzas para el móvil con dos bancos. Enseña el saldo, la previsión de pagos y cobros, los movimientos pasados por categoría y el patrimonio, con avisos cuando una cuenta se queda corta. Panel tipo banca en pestañas: Inicio, Futuro, Pasado y Patrimonio.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <!--
   App de finanzas de Alberto · v9.0 (30/11/2026, 2.º congreso): plazos de devolución, tarjeta en curso, plan de pensiones y expectativas (Hipótesis). Copia de la v8 en _organizador/copias_2026-11-29/app_v8/.
@@ -623,7 +624,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
   function arrancar(datos){
     window.DATOS = datos;
     document.getElementById("bloqueo").hidden = true;
-    const s = document.createElement("script"); s.src = "app.js?v=034e6d2c24"; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "app.js?v=cb29a29397"; document.body.appendChild(s);
   }
   const msg = t => { document.getElementById("bloqueo-msg").textContent = t; };
   (async () => {
