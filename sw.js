@@ -1,6 +1,6 @@
 // Sin conexión: guarda la app y los últimos datos. Con conexión, siempre pide la versión nueva primero.
-const V = "finanzas-fa8c98fa7c";
-const BASE = ["./", "index.html", "app.js?v=fa8c98fa7c", "manifest.webmanifest", "icono-180.png", "icono-192.png", "icono-512.png", "llave.json", "datos.enc.json"];
+const V = "finanzas-40e0661299";
+const BASE = ["./", "index.html", "app.js?v=40e0661299", "manifest.webmanifest", "icono-180.png", "icono-192.png", "icono-512.png", "llave.json", "datos.enc.json"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(BASE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
