@@ -41,6 +41,7 @@ const ICO = {
   comprar: '<path d="M5 7h14l-1.5 11a2 2 0 0 1-2 1.7h-7A2 2 0 0 1 6.5 18z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/>',
   inversiones: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
   aportacion: '<path d="M12 3v11"/><path d="M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+  ingresos: '<path d="M12 20V8"/><path d="M7.5 12.5L12 8l4.5 4.5"/><path d="M4 4h16"/>',
   financiacion: '<path d="M3 10l9-6 9 6"/><path d="M5 10v9h14v-9"/><path d="M10 19v-5h4v5"/>',
   banco: '<path d="M3 9.5l9-5.5 9 5.5"/><path d="M5 10v8M9.7 10v8M14.3 10v8M19 10v8"/><path d="M3 20h18"/>',
   escudo: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
@@ -1556,9 +1557,50 @@ function vistaAportacion(el){
   el.innerHTML = h;
 }
 
-const HERRAMIENTAS = [["aportacion", "Aportación del mes", "Cuánto va a fondos y al colchón", false], ["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", true]];
+/* ---------- Ingresos netos anuales (v17, pedido de Alberto el 19/12/2026) ----------
+   Solo enseña D.ingresos_anuales, que calcula generar_datos.py desde config.ingresos_anuales (oferta firmada,
+   nómina real y algoritmo de retenciones de la AEAT 2026). Solo ingresos: no resta ningún gasto. El sueldo neto es
+   Estimado; los alquileres, Exacto × 12. No entra en la previsión ni en ningún otro cálculo de la app. */
+function vistaIngresos(el){
+  const I = D.ingresos_anuales;
+  if (!I){ el.innerHTML = vacio("Ingresos netos anuales", "Aún no hay cálculo: pídeselo al agente."); return; }
+  const S = I.sueldo, est = `<span class="chip oro">Estimado</span>`, exa = `<span class="chip verde">Exacto</span>`, pen = `<span class="chip rojo">Pendiente</span>`;
+  const pc = x => String(Number(x).toFixed(2)).replace(".", ",") + " %";
+  const fila = (n, v, d, c) => `<li><span class="bf-n">${n}${d ? `<small>${d}</small>` : ""}</span><span class="bf-v num">${v}${c ? " " + c : ""}</span></li>`;
+  let h = `<div class="heroe panel">
+    <div class="h-top"><div><div class="n">Ingresos netos al año</div><div class="grande num">${eur(I.total_anual)}</div>
+      <div class="h-sub">con el variable máximo · sin él, ${eur(I.total_sin_variable)} · solo lo que entra, sin restar gastos</div></div><div>${S ? est : pen}</div></div>
+    <div class="h-libre"><span>Media al mes<b class="num">${eur(I.media_mensual)}</b></span><span>Alquileres al año<b class="num">${eur(I.total_alquileres)}</b></span></div>
+  </div>`;
+  if (S){
+    h += `<section class="bloque"><h3>Sueldo ${est}</h3><ul class="bc-filas">
+      ${fila("Sueldo fijo neto", eur(S.fijo.neto), `${eur(S.fijo.bruto)} brutos − Seguridad Social ${eur(S.fijo.ss)} − IRPF ${eur(S.fijo.irpf)} (${pc(S.fijo.irpf_tipo)})`)}
+      ${fila("Variable máximo neto", eur(S.variable_neto), `${eur(S.variable_bruto || 0)} brutos, si se cobra entero (depende de los objetivos)`)}
+      ${fila("<b>Total sueldo neto</b>", `<b>${eur(S.total.neto)}</b>`, `fijo + variable máximo · ${eur(S.total.bruto)} brutos · IRPF ${pc(S.total.irpf_tipo)}`)}
+    </ul>
+    <p class="nota">Bruto: ${esc(S.fuente_corta || S.fuente || "")}. Seguridad Social ${pc(S.ss_tipo)}: ${esc(S.ss_fuente_corta || S.ss_fuente || "")}. IRPF: ${esc(S.irpf_fuente_corta || S.irpf_fuente || "")}. El plan de pensiones que pone la empresa no cuenta como ingreso.</p></section>`;
+  } else {
+    h += `<section class="bloque"><h3>Sueldo ${pen}</h3><p class="sub">Falta el sueldo bruto o el tipo de Seguridad Social.</p></section>`;
+  }
+  const todoExacto = I.alquileres.every(a => a.mensual != null && a.certeza === "exacto");
+  const etq = a => a.mensual == null ? pen : a.certeza === "exacto" ? "" : `<span class="chip">Último real</span>`;
+  h += `<section class="bloque"><h3>Alquileres ${todoExacto ? exa : ""}</h3><ul class="bc-filas">
+    ${I.alquileres.map(a => fila(esc(a.nombre), a.anual == null ? "¿?" : eur(a.anual) + "/año", a.mensual == null ? "sin importe" : eur(a.mensual) + " al mes × 12", etq(a))).join("")}
+    ${fila("<b>Total alquileres</b>", `<b>${eur(I.total_alquileres)}/año</b>`, "")}
+  </ul><p class="nota">Lo que cobras al mes × 12 meses. El IRPF de los alquileres no se resta: se paga en la declaración de la renta.</p></section>`;
+  h += `<section class="bloque"><h3>Resumen</h3><ul class="bc-filas">
+    ${fila("Sueldo neto (fijo + variable máximo)", eur(S ? S.total.neto : 0), "", S ? est : pen)}
+    ${fila("Alquileres", eur(I.total_alquileres), "", todoExacto ? exa : "")}
+    ${fila("<b>Total neto anual</b>", `<b>${eur(I.total_anual)}</b>`, `sin el variable: ${eur(I.total_sin_variable)}`)}
+    ${fila("Media mensual", eur(I.media_mensual), "total / 12")}
+  </ul>${(I.pendientes || []).length ? `<ul class="alertas">${I.pendientes.map(p => `<li class="aviso"><span class="ico" aria-hidden="true">!</span><span>${esc(p)}</span></li>`).join("")}</ul>` : ""}
+  <p class="nota">Con una oferta nueva (por ejemplo, la de subdirector), el agente cambia el sueldo y el variable y esta pantalla se recalcula.</p></section>`;
+  el.innerHTML = h;
+}
+
+const HERRAMIENTAS = [["aportacion", "Aportación del mes", "Cuánto va a fondos y al colchón", false], ["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["ingresos", "Ingresos netos anuales", "Sueldo y alquileres, sin gastos", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", true]];
 const TITULOS = Object.fromEntries([...PRINCIPALES, ...HERRAMIENTAS].map(([k, n]) => [k, n]));
-const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion, aportacion: vistaAportacion};
+const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion, aportacion: vistaAportacion, ingresos: vistaIngresos};
 // Direcciones de versiones anteriores, por si hay enlaces guardados
 const ANTIGUAS = {calendario: "futuro", prevision: "futuro", recurrentes: "futuro", movimientos: "pasado", gastos: "pasado", global: "inicio", faltan: "inicio", inversiones: "patrimonio"};
 let ACTUAL = "inicio";
