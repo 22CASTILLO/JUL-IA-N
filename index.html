@@ -12,10 +12,13 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icono-180.png">
 <title>Finanzas de Alberto</title>
-<meta name="claude:search" content="App personal de finanzas para el móvil con dos bancos. Enseña el saldo, la previsión de pagos y cobros, los movimientos pasados por categoría y el patrimonio, con avisos cuando una cuenta se queda corta. Panel tipo banca en pestañas: Inicio, Futuro, Pasado y Patrimonio.">
+<meta name="claude:search" content="App personal de finanzas para el móvil con tres cuentas en dos bancos. Enseña el saldo, la previsión de pagos y cobros, los movimientos pasados por categoría y el patrimonio, con avisos cuando una cuenta se queda corta. Panel tipo banca en pestañas: Inicio, Futuro, Pasado y Patrimonio.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <!--
-  App de finanzas de Alberto · v9.0 (30/11/2026, 2.º congreso): plazos de devolución, tarjeta en curso, plan de pensiones y expectativas (Hipótesis). Copia de la v8 en _organizador/copias_2026-11-29/app_v8/.
+  App de finanzas de Alberto · v18 (25/12/2026): tres cuentas en dos bancos (Ibercaja = Ahorro + Gasto, con vista de las dos juntas),
+  plan de traspasos calculado aquí y en el generador (planTraspasos / plan_traspasos), Inicio con «Qué hacer» y «Tus cuentas»,
+  compras de la tarjeta en curso y conceptos del banco legibles. Copia de la v17 en _organizador/copias_2026-12-25_gestor/.
+  Antes, v9.0 (30/11/2026, 2.º congreso): plazos de devolución, tarjeta en curso, plan de pensiones y expectativas (Hipótesis). Copia de la v8 en _organizador/copias_2026-11-29/app_v8/.
   Antes, v8.0 (29/11/2026, congreso): cada dato en un solo sitio; pestañas Inicio · Futuro · Pasado · Patrimonio
   (deudas, tarjetas, colchón y fondos y acciones desde inversiones/cartera); Herramientas en la cabecera. Copia de la v7 en _organizador/copias_2026-11-29/app_v7/.
   Antes, v7.0 (28/11/2026): Inicio en panel: ¿llego?, ahorro total, cada banco por separado (saldo, gráfico de saldo previsto,
@@ -49,6 +52,7 @@
   --oro:#96702c; --oro-suave:rgba(168,128,58,.14); --oro-claro:#e9c98a;
   --verde:#1f8a5b; --verde-hondo:#176f49; --verde-noche:#0e4a31; --verde-claro:#5fd3a0; --verde-suave:rgba(31,138,91,.12);
   --azul:#2468d6; --azul-hondo:#1b55b3; --azul-noche:#11397a; --azul-claro:#8ab6ff; --azul-suave:rgba(36,104,214,.11);
+  --celeste:#0aa0c4; --celeste-hondo:#08718b; --celeste-noche:#0a4a5c; --celeste-claro:#7fdcf2; --celeste-suave:rgba(10,160,196,.13); --celeste-t:#08718b;
   --gris-b:#6b777d;
   --bien:#157347; --bien-suave:rgba(21,115,71,.10); --critico:#c0392b; --critico-suave:rgba(192,57,43,.08);
   --aviso:#8f5a06; --aviso-suave:rgba(214,150,30,.16); --morado:#6a55c9; --morado-suave:rgba(106,85,201,.12);
@@ -66,6 +70,7 @@
     --oro:#cfa560; --oro-suave:rgba(207,165,96,.15);
     --verde:#2fa772; --verde-suave:rgba(47,167,114,.17);
     --azul:#4a8fee; --azul-suave:rgba(74,143,238,.17);
+    --celeste:#4cc9e6; --celeste-suave:rgba(76,201,230,.16); --celeste-t:#7fdcf2;
     --gris-b:#8a969c;
     --bien:#3db27c; --bien-suave:rgba(61,178,124,.14); --critico:#ec6e5f; --critico-suave:rgba(236,110,95,.13);
     --aviso:#e6b04c; --aviso-suave:rgba(230,176,76,.14); --morado:#9d8cf0; --morado-suave:rgba(157,140,240,.15);
@@ -81,6 +86,7 @@
   --oro:#cfa560; --oro-suave:rgba(207,165,96,.15);
   --verde:#2fa772; --verde-suave:rgba(47,167,114,.17);
   --azul:#4a8fee; --azul-suave:rgba(74,143,238,.17);
+  --celeste:#4cc9e6; --celeste-suave:rgba(76,201,230,.16); --celeste-t:#7fdcf2;
   --gris-b:#8a969c;
   --bien:#3db27c; --bien-suave:rgba(61,178,124,.14); --critico:#ec6e5f; --critico-suave:rgba(236,110,95,.13);
   --aviso:#e6b04c; --aviso-suave:rgba(230,176,76,.14); --morado:#9d8cf0; --morado-suave:rgba(157,140,240,.15);
@@ -102,6 +108,7 @@ button,select,input{font:inherit;color:inherit}
 /* ---------- Bancos: el color es de la cuenta y siempre va con su nombre al lado ---------- */
 .b-verde{--b:var(--verde);--b-hondo:var(--verde-hondo);--b-noche:var(--verde-noche);--b-claro:var(--verde-claro);--b-suave:var(--verde-suave);--b-t:#fff}
 .b-azul{--b:var(--azul);--b-hondo:var(--azul-hondo);--b-noche:var(--azul-noche);--b-claro:var(--azul-claro);--b-suave:var(--azul-suave);--b-t:#fff}
+.b-celeste{--b:var(--celeste);--b-hondo:var(--celeste-hondo);--b-noche:var(--celeste-noche);--b-claro:var(--celeste-claro);--b-suave:var(--celeste-suave);--b-t:#fff;--b-logo:var(--celeste-hondo);--b-txt:var(--celeste-t)}
 .b-gris{--b:var(--gris-b);--b-hondo:#4d595f;--b-noche:#2a363c;--b-claro:#c3cdd2;--b-suave:var(--hoja-2);--b-t:#fff}
 .b-neutro{--b:var(--tinta);--b-hondo:var(--marca-2);--b-noche:var(--marca);--b-claro:#fff;--b-suave:var(--hoja-2)}
 .pb{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--b);flex:none}
@@ -442,7 +449,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
 .bcard > *{position:relative}
 .bc-cab{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .bc-nom{display:flex;align-items:center;gap:10px;font-weight:800;font-size:16px;line-height:1.2} .bc-nom small{display:block;font-weight:600;font-size:12px;color:var(--tinta-3)}
-.bc-logo{width:36px;height:36px;border-radius:11px;background:var(--b);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:900;letter-spacing:.02em;flex:none}
+.bc-logo{width:36px;height:36px;border-radius:11px;background:var(--b-logo,var(--b));color:#fff;display:grid;place-items:center;font-size:13px;font-weight:900;letter-spacing:.02em;flex:none}
 .bc-est{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;padding:4px 10px;border-radius:20px;background:var(--bien-suave);color:var(--bien);white-space:nowrap}
 .bc-est i{width:7px;height:7px;border-radius:50%;background:currentColor} .bc-est.malo{background:var(--critico-suave);color:var(--critico)} .bc-est.neutro{background:var(--hoja-2);color:var(--tinta-3)} .bc-est.justo{background:var(--aviso-suave);color:var(--aviso)}
 .bc-saldo{font-size:clamp(32px,9vw,40px);font-weight:800;letter-spacing:-.03em;line-height:1.05;margin-top:2px}
@@ -498,7 +505,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
 .h-reparto{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:13px;font-weight:700;color:var(--marca-t2)}
 .h-reparto span{display:inline-flex;align-items:center;gap:6px} .h-reparto .pb{background:var(--b-claro);width:10px;height:10px} .h-reparto b{color:#fff}
 .bc-filas li.tap-f{cursor:pointer;border-radius:10px} .bc-filas li.tap-f:hover,.bc-filas li.tap-f:focus-visible{background:var(--hoja-2)}
-.bc-ver{align-self:stretch;text-align:center;border:0;background:var(--b-suave);color:var(--b);font:inherit;font-size:14px;font-weight:800;border-radius:12px;padding:10px 12px;cursor:pointer;min-height:44px}
+.bc-ver{align-self:stretch;text-align:center;border:0;background:var(--b-suave);color:var(--b-txt,var(--b));font:inherit;font-size:14px;font-weight:800;border-radius:12px;padding:10px 12px;cursor:pointer;min-height:44px}
 .heroe .grande.rojo-h{color:#ffb3aa}
 .grupo{border:1px solid var(--raya-2);border-left:4px solid var(--b);border-radius:14px;padding:8px 12px;margin-top:10px}
 .grupo-cab{display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:800;font-size:15px;padding:2px 0 4px}
@@ -553,6 +560,63 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
 .fam-b{font:inherit;font-size:12px;font-weight:800;padding:4px 9px;border-radius:10px;border:1px solid var(--raya);background:var(--hoja-2);color:var(--tinta);cursor:pointer;grid-column:3;margin-left:6px}
 .fam-b.on{background:var(--bien-suave);color:var(--bien);border-color:transparent}
 .fam-plazos li.prop .bf-n,.fam-plazos li.prop .bf-v{color:var(--tinta-2);font-style:italic}
+/* ---------- v18 (25/12/2026): dos cuentas en Ibercaja, plan de traspasos y menos texto ---------- */
+.frescura.vieja{display:block}
+.cabecera h1{flex:0 1 auto}
+.cuentas-sel{flex-wrap:wrap;overflow:visible}
+.cuentas-sel .sub-sel{flex-basis:100%;display:flex}
+.cuentas-sel .sub-sel .segmentos button{border-radius:0;border:0;padding:6px 14px;font-size:13px;gap:6px}
+.cuentas-sel .sub-sel .segmentos button+button{border-left:1px solid var(--raya)}
+.cuentas-sel .sub-sel .segmentos button[aria-pressed="true"]{background:var(--sel);color:var(--sel-t)}
+.cuentas-sel .doble{display:inline-flex} .cuentas-sel .doble .pb+.pb{margin-left:-4px;box-shadow:0 0 0 2px var(--hoja)}
+.cuentas-sel button[aria-pressed="true"] .doble .pb+.pb{box-shadow:0 0 0 2px var(--b-hondo)}
+.heroe .chip{background:rgba(255,255,255,.16);color:#fff}
+/* Qué hacer: un traspaso por fila */
+.hacer{background:var(--hoja);border:1px solid var(--raya-2);border-left:5px solid var(--aviso);border-radius:var(--radio);box-shadow:var(--sombra);overflow:hidden}
+.hacer .hc-t{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px 2px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--tinta-2)}
+.hc-f{display:grid;grid-template-columns:44px minmax(0,1fr) auto 12px;gap:12px;align-items:center;width:100%;border:0;background:none;text-align:left;padding:10px 14px;cursor:pointer;color:var(--tinta)}
+.hc-f+.hc-f{border-top:1px solid var(--raya-2)}
+.hc-f:hover{background:var(--hoja-2)}
+.hc-d{display:flex;flex-direction:column;align-items:center;line-height:1.05;font-size:11px;font-weight:800;color:var(--tinta-2);text-transform:uppercase;background:var(--hoja-2);border-radius:12px;padding:7px 0}
+.hc-d b{font-size:19px;color:var(--tinta)}
+.hc-c{min-width:0;display:flex;flex-direction:column;gap:2px} .hc-c b{font-size:15px;line-height:1.3} .hc-c small{font-size:12px;color:var(--tinta-2);line-height:1.35}
+.hc-c .fl{color:var(--tinta-3);font-weight:700}
+.hc-v{font-size:19px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+.hc-v{text-align:right} .hc-v small{display:block;font-size:11px;font-weight:600;letter-spacing:0;color:var(--tinta-2)}
+.hc-p{padding:8px 14px 11px;font-size:12px;line-height:1.4;color:var(--tinta-2);border-top:1px solid var(--raya-2);display:flex;gap:7px;align-items:flex-start}
+.hc-p.mal{color:var(--critico);font-weight:700}
+/* Tus cuentas, por banco */
+.cuentas-b{padding:4px 16px}
+.cb-g{padding:12px 0 2px;display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--tinta-2)}
+.cb-g b{font-size:13px;color:var(--tinta-2);letter-spacing:0}
+.cb{border-bottom:1px solid var(--raya-2)} .cb:last-child{border-bottom:0}
+.cb summary{list-style:none;display:grid;grid-template-columns:36px minmax(0,1fr) auto 12px;gap:10px 11px;align-items:center;padding:11px 0;cursor:pointer}
+.cb summary::-webkit-details-marker{display:none}
+.cb-n{min-width:0;display:flex;flex-direction:column;font-weight:800;font-size:16px;line-height:1.25} .cb-n small{font-size:12px;font-weight:600;color:var(--tinta-2);line-height:1.35}
+.cb-n small.justo{color:var(--aviso)} .cb-n small.malo{color:var(--critico)} .cb-n small.bueno{color:var(--tinta-2)}
+.cb-v{font-size:19px;font-weight:800;letter-spacing:-.02em;white-space:nowrap}
+.cb .chev,.hc-f .chev{color:var(--tinta-3);font-weight:800;font-size:16px;transition:transform .2s} .cb[open] .chev{transform:rotate(90deg)}
+.cb-d{display:grid;gap:8px;padding:0 0 14px}
+.movs .mes-sep:first-child,.movs .dia-sep:first-child{padding-top:4px}
+/* Metas en una línea cada una */
+.mt-c{list-style:none;margin:0;padding:0} .mt-c li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--raya-2);font-size:14px} .mt-c li:last-child{border-bottom:0}
+.mt-c b{font-weight:700} .mt-c small{font-size:12px;color:var(--tinta-2);white-space:nowrap;font-weight:600} .mt-c .medidor{grid-column:2 / -1;height:6px;margin:2px 0 0}
+/* Filtros de Pasado, compactos */
+.filtros{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 2px} .filtros > *{width:100%} .filtros input{grid-column:1 / -1}
+.mov.prop{opacity:.95} .mov.prop .mi{background:var(--aviso-suave);color:var(--aviso)}
+.bf-n small .etq{margin-left:4px;font-size:10px;padding:1px 6px}
+/* Banco a banco: una fila por cuenta */
+.ts2{width:100%} .ts2 th,.ts2 td{padding:9px 4px;text-align:right;white-space:nowrap} .ts2 th:first-child,.ts2 td:first-child{text-align:left;font-weight:700} .ts2 td small{display:block;font-size:11px;color:var(--tinta-3);font-weight:600}
+.ts2 .pb{margin-right:6px} @media (max-width:480px){ .ts2 th,.ts2 td{padding:9px 2px;font-size:12.5px} .campo .segmentos button{padding:6px 10px;font-size:13px} }
+.heroe .h-top .grande{margin-top:6px} .lista .det .pb{margin-right:5px}
+/* Ventajas y explicaciones plegadas */
+.sug-d{border-top:1px solid var(--raya-2)} .sug-d:first-of-type{border-top:0}
+.sug-d summary{list-style:none;display:grid;grid-template-columns:minmax(0,1fr) auto 12px;gap:3px 10px;align-items:center;padding:11px 0;cursor:pointer} .sug-d summary::-webkit-details-marker{display:none}
+.sug-d summary b{font-size:15px;line-height:1.3} .sug-d summary .c{font-weight:800;text-align:right;white-space:nowrap} .sug-d summary .chev{color:var(--tinta-3);font-weight:800;transition:transform .2s} .sug-d[open] summary .chev{transform:rotate(90deg)}
+.sug-d summary small{grid-column:1 / -1;font-size:12px;color:var(--tinta-2);font-weight:600} .sug-d p{font-size:13.5px;color:var(--tinta-2);padding:0 0 12px}
+.sug-d.no{opacity:.6}
+@media (max-width:480px){ .frescura{display:block;font-size:11px;padding:3px 8px} .en-herr .frescura{display:none} .en-herr .cabecera h1{font-size:18px} }
+@media (max-width:350px){ .frescura{display:none!important} .en-herr .cabecera h1{font-size:15px} }
 /* App del móvil: pantalla de desbloqueo y barra de estado del iPhone */
 .contenido{padding-top:calc(14px + env(safe-area-inset-top, 0px))}
 .bloqueo{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:linear-gradient(150deg,var(--marca),var(--marca-2));color:#fff}
@@ -624,7 +688,7 @@ details.metodo summary{cursor:pointer;font-weight:700;color:var(--tinta)}
   function arrancar(datos){
     window.DATOS = datos;
     document.getElementById("bloqueo").hidden = true;
-    const s = document.createElement("script"); s.src = "app.js?v=1f717bb07e"; document.body.appendChild(s);
+    const s = document.createElement("script"); s.src = "app.js?v=0564238cc0"; document.body.appendChild(s);
   }
   const msg = t => { document.getElementById("bloqueo-msg").textContent = t; };
   (async () => {
