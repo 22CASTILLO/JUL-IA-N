@@ -28,7 +28,15 @@ const larga = d => DIAS[d.getDay()] + " " + d.getDate() + " de " + MESES_L[d.get
 const nombreMes = k => { const [y, m] = k.split("-").map(Number); return MESES_L[m-1] + " " + y; };
 const mesCorto = k => cap(MESES_L[+k.slice(5) - 1]);
 const entre = (a, b) => Math.round((b - a) / 86400000);
-const laborable = d => { const r = new Date(d); while (r.getDay() === 0 || r.getDay() === 6) r.setDate(r.getDate() + 1); return r; };
+// Sin transferencias entre bancos en la zona euro: 1 de enero, Viernes Santo, Lunes de Pascua, 1 de mayo, 25 y 26 de diciembre.
+const festivoBancario = d => {
+  if (["1-1", "5-1", "12-25", "12-26"].includes(`${d.getMonth() + 1}-${d.getDate()}`)) return true;
+  const f = Math.floor, y = d.getFullYear(), a = y % 19, b = f(y / 100), c = y % 100;
+  const h = (19 * a + b - f(b / 4) - f((b - f((b + 8) / 25) + 1) / 3) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * f(c / 4) - h - c % 4) % 7, m = f((a + 11 * h + 22 * l) / 451);
+  const pascua = new Date(y, f((h + l - 7 * m + 114) / 31) - 1, (h + l - 7 * m + 114) % 31 + 1);
+  return +d === +sumar(pascua, -2) || +d === +sumar(pascua, 1);
+};
+const laborable = d => { const r = new Date(d); while (r.getDay() === 0 || r.getDay() === 6 || festivoBancario(r)) r.setDate(r.getDate() + 1); return r; };   // ese día o el siguiente hábil
 const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const $ = id => document.getElementById(id);
 const ETQ = {exacto: "Exacto", ultimo_real: "Último real", por_confirmar: "Por confirmar", sin_importe: "Sin importe", aviso: "Aviso", hipotesis: "Hipótesis"};
@@ -85,6 +93,7 @@ const CUENTAS = (() => {
     if (c.movs.length){ c.saldo = c.movs[c.movs.length - 1].saldo; c.base = c.movs.reduce((a, m) => m.f > a ? m.f : a, c.movs[0].f); c.origen = "extracto"; }
     else if (c.saldo != null && c.a_fecha){ c.base = leer(c.a_fecha); c.origen = "dato"; }
     else { c.saldo = null; c.base = null; c.origen = null; }
+    c.visto = c.base && c.extracto_hasta && leer(c.extracto_hasta) > c.base ? leer(c.extracto_hasta) : c.base;
   }
   return l;
 })();
@@ -92,9 +101,10 @@ const PRI = CUENTAS.find(c => c.principal) || null;
 const MULTI = CUENTAS.length > 1;
 const CON_SALDO = CUENTAS.filter(c => c.saldo != null);
 const MOVS = CUENTAS.flatMap(c => c.movs).sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0);
-// BASE: la fecha del dato más reciente (de ahí arranca el conjunto). DATO_VIEJO: la del más antiguo (frescura).
+// BASE: la fecha del dato más reciente (de ahí arranca el conjunto). DATO_VIEJO: la del más antiguo (frescura): hasta dónde llega el
+// extracto (`extracto_hasta`), aunque esos últimos días no haya movimientos.
 const BASE = CON_SALDO.length ? new Date(Math.max(...CON_SALDO.map(c => +c.base))) : new Date(HOY);
-const DATO_VIEJO = CON_SALDO.length ? new Date(Math.min(...CON_SALDO.map(c => +c.base))) : BASE;
+const DATO_VIEJO = CON_SALDO.length ? new Date(Math.min(...CON_SALDO.map(c => +c.visto))) : BASE;
 const cuentaDe = id => CUENTAS.find(c => c.id === id) || PRI;
 const idCuenta = x => x && x.cuenta && CUENTAS.some(c => c.id === x.cuenta) ? x.cuenta : PRI.id;   // sin «cuenta» = la principal
 // v18: varias cuentas del mismo banco forman un grupo. «sel» puede ser "todas", el id de una cuenta o "g:" + el banco
@@ -106,7 +116,7 @@ const nomSel = sel => sel === "todas" ? "tus cuentas" : grupoDe(sel) ? grupoDe(s
 const movsDe = sel => sel === "todas" ? MOVS : grupoDe(sel) ? MOVS.filter(m => selCuentas(sel).some(c => c.id === m.cuenta)) : cuentaDe(sel).movs;
 const enSel = (x, sel) => selCuentas(sel).some(c => c.id === idCuenta(x));
 const baseMovs = sel => { const l = selCuentas(sel).filter(c => c.movs.length); return l.length ? new Date(Math.min(...l.map(c => +c.base))) : BASE; };
-const origenTxt = c => c.origen === "extracto" ? "Extracto al " + corta(c.base) : c.origen === "dato" ? "Dato del " + corta(c.base) + (c.fuente ? " · " + c.fuente : "") : "Falta el saldo";
+const origenTxt = c => c.origen === "extracto" ? "Extracto al " + corta(c.visto) : c.origen === "dato" ? "Dato del " + corta(c.base) + (c.fuente ? " · " + c.fuente : "") : "Falta el saldo";
 const punto = c => `<span class="pb ${c.cls}"></span>`;
 const banco = c => `<span class="banco ${c.cls}"><span class="pb"></span>${esc(c.nombre)}</span>`;
 
@@ -142,6 +152,7 @@ function otraCuenta(m){   // la pareja de un traspaso: mismo importe con el sign
 }
 function enClaro(t, m){
   const s = String(t || "").replace(/\s+/g, " ").trim(), entra = m ? m.importe > 0 : true; let x;
+  if (/^n[oó]mina/i.test(s)) return "Nómina de Ibercaja";   // v19: antes que tu nombre, que también viene en el concepto
   if (/transferencia interna|traspaso ibercaja/i.test(s) || (m && m.tipo === "interno" && /trf|transf|trasp/i.test(s))){
     const o = m ? otraCuenta(m) : null;
     return (entra ? "Traspaso desde " : "Traspaso a ") + (o ? o.nombre : "otra cuenta tuya");
@@ -155,7 +166,6 @@ function enClaro(t, m){
   if (/cajero/i.test(s)) return entra ? "Ingreso en cajero" : "Retirada en cajero";
   if (/^tarjeta \d+-visa|facturaci[oó]n tarjeta/i.test(s)) return "Tarjeta de crédito";
   if (/^liq\.cta|liquidacion intereses/i.test(s)) return entra ? "Intereses de la cuenta" : "Comisiones de la cuenta";
-  if (/^n[oó]mina/i.test(s)) return "Nómina Ibercaja";
   if (/^chq/i.test(s)) return "Cheque";
   if (/eats/i.test(s)) return "Uber Eats";
   x = s.replace(/^(tj-|tarjeta visa · |rcbo\.\s*|recibo · |trf\.?\s*|transferencia otra entidad · )/i, "").replace(/^[a-z]{2,4}\*/i, "").replace(/ [a-z]*\d[a-z\d]{5,}$/i, "").replace(/ \d{4}( zaragoza)?$/i, "").replace(/ zaragoza$/i, "");
@@ -186,13 +196,14 @@ function resumenMeses(sel = "todas"){
   });
 }
 
-// --- Ocurrencias de un cargo mensual (día fijo; sábado y domingo pasan al lunes)
-function ocurrencias(dia, meses, desde, hasta){
+// --- Ocurrencias mensuales. v19: un cargo, el día que toca aunque sea fin de semana o festivo (la hipoteca se cobró el domingo 15/11 y las
+// tarjetas el sábado 05/12); un cobro, ese día o el siguiente hábil. Es lo prudente: el dinero sale antes y entra después. Igual en generar_datos.py
+function ocurrencias(dia, meses, desde, hasta, cobro){
   const r = []; let y = desde.getFullYear(), m = desde.getMonth() - 1;
   if (m < 0){ m = 11; y--; }
   while (new Date(y, m, 1) <= hasta){
     if (!meses || meses.includes(m + 1)){
-      const d = laborable(new Date(y, m, Math.min(dia, new Date(y, m + 1, 0).getDate())));
+      const d0 = new Date(y, m, Math.min(dia, new Date(y, m + 1, 0).getDate())), d = cobro ? laborable(d0) : d0;
       if (d > desde && d <= hasta) r.push(d);
     }
     m++; if (m > 11){ m = 0; y++; }
@@ -219,31 +230,43 @@ function yaEnExtracto(f, d, c){
   const re = new RegExp(f.patron, "i"), mes = ym(d), signo = f.tipo === "ingreso" ? 1 : -1;
   return c.movs.some(m => m.fecha.slice(0, 7) === mes && Math.sign(m.importe) === signo && re.test(m.concepto));
 }
+// v19: un cargo que tocaba en los 7 días antes del último dato y no aparece en el extracto (el banco lo pasa más tarde: festivo, fin de
+// semana) se reserva desde el primer día. Pasada esa semana, avisa el generador. Igual en generar_datos.py
+const GRACIA = 7;
+function yaCargado(x, e, c){
+  const re = x.patron ? new RegExp(x.patron, "i") : null, a = sumar(e.fecha, -GRACIA);
+  return c.movs.some(m => m.f >= a && m.importe < 0 && (re ? re.test(m.concepto) : x.tarjeta ? m.importe <= e.importe + 0.005 : Math.abs(m.importe - e.importe) < 0.005));
+}
+const yaPagado = (v, c) => !!v.es_cargo && v.importe != null && c.movs.some(m => m.tipo !== "interno" && m.f >= sumar(leer(v.fecha), -Math.max(v.aviso_dias || 0, GRACIA)) && Math.abs(m.importe + v.importe) < 0.005);
 const sumaCompras = l => r2(l.reduce((s, x) => s + (x.tipo === "devolucion" ? -1 : 1) * x.importe, 0));
 function eventosDe(c, fin){
-  const desde = c.base || BASE, es = x => idCuenta(x) === c.id, ev = [];
+  const desde = c.base || BASE, es = x => idCuenta(x) === c.id, ev = [], antes = c.origen === "extracto" ? sumar(desde, -GRACIA) : desde;
+  const poner = (x, e) => {
+    if (e.fecha > desde) ev.push(e);
+    else if (e.importe != null && e.clase === "gasto" && !yaCargado(x, e, c)) ev.push({...e, fecha: sumar(desde, 1), atrasado: true, tocaba: e.fecha, nota: `Tocaba el ${corta(e.fecha)} y no está en el extracto: se reserva. ${e.nota || ""}`.trim()});
+  };
   for (const f of C.fijos){
     if (f.activo === false || !es(f)) continue;
-    for (const d of ocurrencias(f.dia, f.meses, desde, fin)){
+    for (const d of ocurrencias(f.dia, f.meses, antes, fin, f.tipo === "ingreso")){
       // Si ese mes ya está cobrado o cargado en el extracto (p. ej. el día 1 cae en domingo y entra antes), no se vuelve a contar
       if (yaEnExtracto(f, d, c) || (f.desde && d < leer(f.desde))) continue;   // «desde»: primer día en que cuenta
       const imp = cuotaEn(f, d), nota = f.nota || "";
       // v18: tarjeta de otro banco sin liquidación → las compras que el banco ya marca para ese cargo son el mínimo («Por confirmar»)
       if (f.tarjeta && imp == null){
         const compras = (C._tarjetas_movs || []).filter(x => x.cargo && x.tarjeta === f.tarjeta && x.cargo.slice(0, 7) === ym(d)), g = sumaCompras(compras);
-        if (g > 0.005) ev.push({fecha: d, concepto: f.nombre + " (mínimo: lo ya gastado)", importe: -g, certeza: "por_confirmar", clase: "gasto", nota, origen: "fijo", id: f.id, tarjeta: true, compras});
-        else ev.push({fecha: d, concepto: f.nombre, importe: null, certeza: "sin_importe", clase: "gasto", nota, origen: "fijo", id: f.id, tarjeta: true, compras: []});
+        if (g > 0.005) poner(f, {fecha: d, concepto: f.nombre + " (mínimo: lo ya gastado)", importe: -g, certeza: "por_confirmar", clase: "gasto", nota, origen: "fijo", id: f.id, tarjeta: true, compras});
+        else poner(f, {fecha: d, concepto: f.nombre, importe: null, certeza: "sin_importe", clase: "gasto", nota, origen: "fijo", id: f.id, tarjeta: true, compras: []});
         continue;
       }
-      if (imp == null) ev.push({fecha: d, concepto: f.nombre, importe: null, certeza: "sin_importe", clase: f.tipo, nota, origen: "fijo", id: f.id});
-      else ev.push({fecha: d, concepto: f.nombre, importe: f.tipo === "ingreso" ? imp : -imp, certeza: f.certeza, clase: f.tipo, nota, origen: "fijo", id: f.id});
+      if (imp == null) poner(f, {fecha: d, concepto: f.nombre, importe: null, certeza: "sin_importe", clase: f.tipo, nota, origen: "fijo", id: f.id});
+      else poner(f, {fecha: d, concepto: f.nombre, importe: f.tipo === "ingreso" ? imp : -imp, certeza: f.certeza, clase: f.tipo, nota, origen: "fijo", id: f.id});
     }
   }
   const T = C.tarjetas;
-  if (T && T.dia_cargo && es(T)) for (const d of ocurrencias(T.dia_cargo, null, desde, fin)){
+  if (T && T.dia_cargo && es(T)) for (const d of ocurrencias(T.dia_cargo, null, antes, fin)){
     const liq = (T.liquidaciones || []).find(l => l.cargo && l.cargo.slice(0, 7) === ym(d));
     if (liq && liq.cargado) continue;   // ya está en el extracto (el día 5 cae en sábado y se carga antes): no se cuenta dos veces
-    if (liq && liq.importe != null) ev.push({fecha: d, concepto: T.nombre, importe: -liq.importe, certeza: "exacto", clase: "gasto", nota: "Liquidación: " + (liq.fuente || ""), origen: "tarjeta", liquidada: true});
+    if (liq && liq.importe != null) poner(T, {fecha: d, concepto: T.nombre, importe: -liq.importe, certeza: "exacto", clase: "gasto", nota: "Liquidación: " + (liq.fuente || ""), origen: "tarjeta", liquidada: true});
     else {
       // v9: sin liquidación, lo ya gastado en el periodo (+ cuotas de aplazado con documento) es el mínimo del cargo: «Por confirmar»
       const corte = T.dia_corte || 27, fm = (y, m) => new Date(y, m + 1, 0).getDate();
@@ -253,8 +276,8 @@ function eventosDe(c, fin){
       let g = sumaCompras(compras);
       g += (T.aplazados || []).filter(x => x.cuota && (x.primer_cargo || "0000-00") <= ym(d) && ym(d) <= (x.ultimo_cargo || "9999-99")).reduce((s, x) => s + x.cuota, 0);
       g = r2(g);
-      if (g > 0.005) ev.push({fecha: d, concepto: T.nombre + " (mínimo: lo ya gastado)", importe: -g, certeza: "por_confirmar", clase: "gasto", nota: `Compras apuntadas del ${corta(ini)} al ${corta(finP)}. El cargo real puede ser mayor`, origen: "tarjeta", tarjeta: true, compras});
-      else ev.push({fecha: d, concepto: T.nombre, importe: null, certeza: "sin_importe", clase: "gasto", nota: T.nota, origen: "tarjeta", tarjeta: true, compras: []});
+      if (g > 0.005) poner(T, {fecha: d, concepto: T.nombre + " (mínimo: lo ya gastado)", importe: -g, certeza: "por_confirmar", clase: "gasto", nota: `Compras apuntadas del ${corta(ini)} al ${corta(finP)}. El cargo real puede ser mayor`, origen: "tarjeta", tarjeta: true, compras});
+      else poner(T, {fecha: d, concepto: T.nombre, importe: null, certeza: "sin_importe", clase: "gasto", nota: T.nota, origen: "tarjeta", tarjeta: true, compras: []});
     }
   }
   // v9: plazos de devolución de las deudas con plan (cuñado, madre…). Vencido y sin pagar: se reserva desde el primer día
@@ -262,24 +285,27 @@ function eventosDe(c, fin){
     const pl = deu.plan || [];
     pl.forEach((x, i) => {
       if (x.pagado || !es(x)) return;
-      let dd = laborable(leer(x.fecha)); if (dd <= desde) dd = sumar(desde, 1);
+      let dd = leer(x.fecha); if (dd <= desde) dd = sumar(desde, 1);
       if (dd > fin) return;
       ev.push({fecha: dd, concepto: `${deu.nombre}: plazo ${i + 1} de ${pl.length}`, importe: -x.importe, certeza: "exacto", clase: "gasto", nota: deu.nota || "", origen: "devolucion", id: deu.id});
     });
   }
   for (const p of C.pendientes){
     if (!p.fecha || !es(p)) continue;
-    let d = laborable(leer(p.fecha)), nota = p.nota || "";
-    if (d <= desde){ d = sumar(desde, 1); nota = nota || "Vencido y sin cargar: se reserva desde el primer día"; }
+    let d = p.clase === "cobro" ? laborable(leer(p.fecha)) : leer(p.fecha), nota = p.nota || "";
+    const cobro = p.clase === "cobro", tocaba = d <= desde ? d : null;   // v19: un cobro que ya tocaba y no ha llegado no se suma
+    if (tocaba){ d = sumar(desde, 1); nota = `Tocaba el ${corta(tocaba)} y no está en el extracto: ${cobro ? "no se cuenta hasta que llegue" : "se reserva"}. ${nota}`.trim(); }
     if (d > fin) continue;
-    const imp = p.importe == null ? null : (p.clase === "cobro" ? p.importe : -p.importe);
-    ev.push({fecha: d, concepto: p.nombre, importe: imp, certeza: imp == null ? "sin_importe" : (p.certeza || "exacto"), clase: p.clase === "cobro" ? "ingreso" : "gasto", nota, origen: "pendiente", id: p.id});
+    const imp = p.importe == null || (cobro && tocaba) ? null : (cobro ? p.importe : -p.importe);
+    ev.push({fecha: d, concepto: p.nombre, importe: imp, certeza: imp == null ? "sin_importe" : (p.certeza || "exacto"), clase: p.clase === "cobro" ? "ingreso" : "gasto", nota, origen: "pendiente", id: p.id, ...(tocaba ? {atrasado: true, tocaba} : {})});
   }
   for (const v of C.vencimientos){
-    if (!v.fecha || !es(v)) continue;
+    if (!v.fecha || !es(v) || yaPagado(v, c)) continue;
     const d = leer(v.fecha);
     // Recordatorio para revisarlo antes del vencimiento (aviso_dias)
-    if (v.aviso_dias){ const r = laborable(sumar(d, -v.aviso_dias)); if (r > desde && r <= fin) ev.push({fecha: r, concepto: "Revisar: " + v.nombre.replace(/^Renovación del /, "").replace(/^seguro/, "Seguro"), importe: null, certeza: "aviso", clase: "aviso", nota: `Vence el ${corta(d)}${v.entidad ? " · " + v.entidad : ""}. Compara precios antes de que renueve solo`, origen: "revision"}); }
+    if (v.aviso_dias){ const r = laborable(sumar(d, -v.aviso_dias)); if (r > desde && r <= fin) ev.push({fecha: r, concepto: "Revisar: " + v.nombre.replace(/^Renovación del /, "").replace(/^seguro/, "Seguro"), importe: null, certeza: "aviso", clase: "aviso", nota: `Vence el ${corta(d)}${v.entidad ? " · " + v.entidad : ""}. ${v.tipo === "seguro" ? "Compara precios antes de que renueve solo" : v.nota || ""}`, origen: "revision"}); }
+    // v19: un pago con fecha que ya tocaba se reserva hasta que PATRIMONIO lo quite de los datos
+    if (d <= desde && v.es_cargo && v.importe != null){ if (sumar(desde, 1) <= fin) ev.push({fecha: sumar(desde, 1), concepto: v.nombre, importe: -v.importe, certeza: v.certeza || "exacto", clase: "gasto", nota: `Tocaba el ${corta(d)} y sigue pendiente en tus datos: se reserva. ${v.nota || ""}`.trim(), origen: "vencimiento", atrasado: true, tocaba: d}); continue; }
     if (d <= desde || d > fin) continue;
     if (v.es_cargo) ev.push({fecha: d, concepto: v.nombre, importe: v.importe == null ? null : -v.importe, certeza: v.importe == null ? "sin_importe" : (v.certeza || "exacto"), clase: "gasto", nota: v.nota, origen: "vencimiento"});
     else ev.push({fecha: d, concepto: v.nombre, importe: null, certeza: "aviso", clase: "aviso", nota: v.nota, origen: "vencimiento"});
@@ -287,7 +313,7 @@ function eventosDe(c, fin){
   for (const t of C.traspasos || []){
     if (t.activo === false || (t.de !== c.id && t.a !== c.id)) continue;
     const sale = t.de === c.id, otra = cuentaDe(sale ? t.a : t.de);
-    for (const d of t.fecha ? [laborable(leer(t.fecha))] : ocurrencias(t.dia, t.meses, desde, fin)){
+    for (const d of t.fecha ? [laborable(leer(t.fecha))] : ocurrencias(t.dia, t.meses, desde, fin, true)){
       if (!(d > desde && d <= fin) || yaEnExtracto({patron: t.patron, tipo: sale ? "gasto" : "ingreso"}, d, c)) continue;
       ev.push({fecha: d, concepto: (sale ? "Traspaso a " : "Traspaso desde ") + otra.nombre, importe: sale ? -t.importe : t.importe, certeza: t.certeza || "exacto", clase: "traspaso", sale, tr: t.id, de: t.de, a: t.a, nota: t.nota || t.nombre || "", origen: "traspaso"});
     }
@@ -411,7 +437,7 @@ function fijosMensuales(sel = "todas"){
 const COLCHON_BASE = () => r2(C.reglas.gastos_fijos_mensuales_colchon * (C.reglas.colchon_meses_estable || 3));
 // Sin nómina fija activa (cambio de empleo): los ratios sobre ingresos no se calculan, en vez de dar una cifra absurda
 const hayNomina = () => C.fijos.some(f => f.activo !== false && f.tipo === "ingreso" && f.importe != null && /n[oó]mina/i.test(f.id + " " + f.nombre));
-const SIN_NOMINA = "Sin nómina fija activa: se calcula cuando entre la nueva";
+const SIN_NOMINA = "Se calcula con tu primera nómina con IRPF";
 
 // --- Lo que falta para que todo sea exacto (discreto: botón de la cabecera).
 // Las tarjetas y lo marcado con no_preguntar no se preguntan: se esperan al extracto.
@@ -546,7 +572,8 @@ function lineas(hueco, cfg){
   for (const q of cfg.series.slice(1)) s += trazo(q, false);
   s += trazo(pri, true);
   for (const m of cfg.marcas || []){ const px = x(m.i), py = y(m.v);
-    s += m.tipo === "sin" ? `<circle cx="${px}" cy="${py}" r="8" fill="var(--hoja)" stroke="var(--critico)" stroke-width="2"/><text x="${px}" y="${py + 4}" text-anchor="middle" style="fill:var(--critico);font-weight:800" font-size="11">?</text>`
+    const mini = estrecho && n > 100;   // v19: a 180 días en el móvil, marcas pequeñas para no tapar la línea
+    s += m.tipo === "sin" ? `<circle cx="${px}" cy="${py}" r="${mini ? 3.5 : 8}" fill="var(--hoja)" stroke="var(--critico)" stroke-width="${mini ? 1.5 : 2}"/>${mini ? "" : `<text x="${px}" y="${py + 4}" text-anchor="middle" style="fill:var(--critico);font-weight:800" font-size="11">?</text>`}`
       : `<rect x="${px - 6}" y="${py - 6}" width="12" height="12" rx="3" fill="var(--morado)" stroke="var(--hoja)" stroke-width="2"/>`; }
   // Etiquetas directas: solo las que caben sin pisarse
   const cajas = [];
@@ -595,10 +622,10 @@ function graficoSaldo(hueco, p, opc){
   for (const o of opc.otras || []) series.push({nombre: o.c.nombre, color: o.c.col, v: alinear(o.p.porDia), corte: 0});
   if (opc.comparar) series.push({nombre: "Sin la compra", color: "var(--tinta-3)", v: alinear(opc.comparar.porDia), corte: 0, puntos: "1 4", ancho: 2});
   const marcas = [];
-  p.porDia.forEach((q, i) => { if (q.ev.some(e => e.certeza === "sin_importe")) marcas.push({i, v: q.saldo, tipo: "sin"}); if (q.ev.some(e => e.certeza === "hipotesis")) marcas.push({i, v: q.saldo, tipo: "hip"}); });
+  p.porDia.forEach((q, i) => { if (q.ev.some(e => e.certeza === "sin_importe" && e.clase !== "ingreso")) marcas.push({i, v: q.saldo, tipo: "sin"}); if (q.ev.some(e => e.certeza === "hipotesis")) marcas.push({i, v: q.saldo, tipo: "hip"}); });
   const etiquetas = [], iMin = pos[iso(p.min.fecha)];
   if (iMin != null && p.min.saldo < p.s0) etiquetas.push({i: iMin, v: p.min.saldo, critico: p.min.saldo < 0, texto: `Día más justo ${corta(p.min.fecha)}: ${eur(p.min.saldo)}`, corto: `${corta(p.min.fecha)}: ${eur0(p.min.saldo)}`});
-  etiquetas.push({i: n - 1, v: p.final, texto: eur(p.final), corto: eur0(p.final)});
+  etiquetas.push({i: n - 1, v: p.final, texto: etiquetas.length && p.final === p.min.saldo ? "" : eur(p.final), corto: etiquetas.length && p.final === p.min.saldo ? "" : eur0(p.final)});   // v19: si acaba en el mínimo, una sola etiqueta
   lineas(hueco, {dias, series, marcas, etiquetas, inicio: iMin != null ? iMin : n - 1,
     umbral: opc.colchon ? {v: COLCHON_BASE(), texto: "Colchón base"} : null,
     aria: `Saldo previsto hasta el ${corta(p.fin)}. Día más justo: ${eur(p.min.saldo)} el ${corta(p.min.fecha)}.`,
@@ -656,7 +683,7 @@ function filaMov(e, conSaldo, conBanco){
   const cobro = e.certeza === "sin_importe" && e.clase === "ingreso";   // v18: un cobro sin importe no es un problema: no va en rojo
   const tipo = e.clase === "traspaso" ? "tra" : cobro ? "ing" : e.certeza === "sin_importe" ? "sin" : e.certeza === "aviso" ? "ven" : e.certeza === "hipotesis" ? "hip" : e.importe > 0 ? "ing" : "gas";
   const ic = {sin: "?", ven: "!", hip: "◆", ing: "↑", gas: "↓", tra: "↔"}[tipo];
-  const sub = tipo === "tra" ? (e.neutro ? "Entre tus cuentas · no cambia el total" : "Entre tus cuentas")
+  const sub = (e.fecha < HOY || e.atrasado) && tipo !== "ven" && tipo !== "hip" ? "Falta en el extracto" : tipo === "tra" ? (e.neutro ? "Entre tus cuentas · no cambia el total" : "Entre tus cuentas")
     : cobro ? "Importe por saber"
     : e.certeza === "sin_importe" ? (e.tarjeta ? "Sin compras todavía" : "Sin importe · no se resta")
     : e.certeza === "aviso" ? (e.origen === "revision" ? "Recordatorio" : "Aviso") : ETQ[e.certeza];
@@ -674,7 +701,7 @@ const breve = t => { const x = sinRutas(t).match(/^.{12,}?[.;](?=\s|$)/); return
 // --- Cargos que no se pueden cubrir en una previsión: el primero, cuánto falta, para qué día y qué pasa si se devuelve
 const anteriorLaborable = d => { const r = sumar(d, -1); while (r.getDay() === 0 || r.getDay() === 6) r.setDate(r.getDate() - 1); return r; };
 function siDevuelve(e){
-  const x = e.origen === "tarjeta" ? C.tarjetas : e.origen === "pendiente" ? C.pendientes.find(q => q.id === e.id) : C.fijos.find(f => f.id === e.id);
+  const x = e.origen === "tarjeta" || e.tarjeta ? C.tarjetas : e.origen === "pendiente" ? C.pendientes.find(q => q.id === e.id) : C.fijos.find(f => f.id === e.id);
   return (x && x.si_no_hay_saldo) || C.reglas.si_no_hay_saldo_general || {gravedad: "media", texto: "Recibo domiciliado: si no hay saldo, se devuelve."};
 }
 // v18 · PLAN DE TRASPASOS: cuánto pasar desde la cuenta de ahorro (rol «ahorro»: la de la nómina) y qué día para que ninguna
@@ -683,16 +710,7 @@ function siDevuelve(e){
 // El hueco empieza dentro del horizonte, pero el importe mira el mes entero: así no cambia con el horizonte elegido.
 // Es una propuesta: no entra en datos/ ni cambia ningún saldo previsto. generar_datos.py hace el mismo cálculo por su cuenta.
 const DIAS_SEM = ["dom","lun","mar","mié","jue","vie","sáb"];
-/* Sin transferencias entre bancos en la zona euro: 1 de enero, Viernes Santo, Lunes de Pascua, 1 de mayo, 25 y 26 de diciembre. */
-const festivoBancario = d => {
-  if (["1-1", "5-1", "12-25", "12-26"].includes(`${d.getMonth() + 1}-${d.getDate()}`)) return true;
-  const f = Math.floor, y = d.getFullYear(), a = y % 19, b = f(y / 100), c = y % 100;
-  const h = (19 * a + b - f(b / 4) - f((b - f((b + 8) / 25) + 1) / 3) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * f(c / 4) - h - c % 4) % 7, m = f((a + 11 * h + 22 * l) / 451);
-  const pascua = new Date(y, f((h + l - 7 * m + 114) / 31) - 1, (h + l - 7 * m + 114) % 31 + 1);
-  return +d === +sumar(pascua, -2) || +d === +sumar(pascua, 1);
-};
 const habilAntes = (d, n) => { let x = d; for (let i = 0; i < n; i++) do x = anteriorLaborable(x); while (festivoBancario(x)); return x; };
-const habilDesde = d => { let x = laborable(d); while (festivoBancario(x)) x = laborable(sumar(x, 1)); return x; };
 const _plan = {};
 function planTraspasos(H){
   if (_plan[H] !== undefined) return _plan[H];
@@ -721,7 +739,8 @@ function planTraspasos(H){
     t.con_saldo = !!listo; t.fecha = t.limite;
     const antes = t.tarjeta && habilAntes(t.tarjeta.fecha, t.hab);
     if (listo && antes){ const d = antes > listo.f ? antes : listo.f; if (d < t.fecha) t.fecha = d; }
-    t.fecha = habilDesde(t.fecha); t.inmediata = !!antes && antes < t.fecha && t.fecha <= t.tarjeta.fecha;
+    t.ya = o.saldo >= t.importe && !!(habilAntes(t.hueco_fecha, t.hab) < man || (antes && antes < man)) && t.fecha <= man;   // v19
+    t.fecha = laborable(t.fecha); t.inmediata = !!antes && antes < t.fecha && t.fecha <= t.tarjeta.fecha;
     for (const q of F) if (q.f >= t.fecha) q.s = r2(q.s - t.importe);
     const dia = F.find(q => iso(q.f) === iso(t.fecha)); t.queda = dia ? dia.s : null;
   }
@@ -738,9 +757,10 @@ const trasTarjeta = p => p.min && p.min.saldo >= 0 ? p.ev.find(e => e.tarjeta &&
 function estadoCuenta(c, H){
   if (c.saldo == null) return {cls: "malo", t: "Falta el saldo"};
   const p = prevision(H, null, c.id), P = planTraspasos(H), m = p.min;
-  const t = P && P.traspasos.find(x => x.a === c.id);
-  if (t) return {cls: "justo", t: `Necesita ${eur0(t.importe)} el ${corta(t.fecha)}`};
+  const t = P && (juntarTarde(P.traspasos.map((t, i) => ({t, i}))).find(x => x.t.a === c.id) || {}).t;
+  if (t) return {cls: "justo", t: `Necesita ${eur0(t.importe)} ${t.fecha >= HOY && !t.ya ? "el " + corta(t.fecha) : t.hueco_fecha > HOY ? "el " + corta(t.hueco_fecha) : "ya"}`};
   if (P && P.origen === c.id && P.min < 0) return P.cubierto ? {cls: "justo", t: P.nominas.length ? `Necesita tu nómina del ${corta(leer(P.primera.fecha))}` : "Necesita tu nómina"} : {cls: "malo", t: `El ${corta(P.min_fecha)} no llega ni con tu nómina`};
+  if (P && P.origen === c.id && P.traspasos.length && P.min < p.s0 && P.min < m.saldo) return {cls: "bueno", t: `Baja a ${eur(P.min)} con los traspasos`};
   const tj = trasTarjeta(p); if (tj) return {cls: "justo", t: `Quedan ${eur(m.saldo)} tras la tarjeta (${corta(tj.fecha)})`};
   if (m.saldo < 0) return {cls: "malo", t: `Faltan ${eur0(-m.saldo)} el ${corta(m.fecha)}`};
   return {cls: "bueno", t: m.saldo < p.s0 ? `Baja a ${eur(m.saldo)} el ${corta(m.fecha)}` : `No baja hasta el ${corta(p.fin)}`};
@@ -782,18 +802,35 @@ const tocable = (html, e) => html.replace('<li class="mov', `<li data-ev="${EVS.
 const cobertura = P => P.min >= 0 ? "" : P.cubierto
   ? `Después, ${esc(cuentaDe(P.origen).nombre)} cuenta con ${P.nominas.length > 1 ? "tus nóminas" : "tu nómina"} (${P.nominas.map(p => corta(leer(p.fecha))).join(" y ")}).`
   : `Ni con tu nómina llega: a ${esc(cuentaDe(P.origen).nombre)} le faltarían ${eur(-P.min)} el ${corta(P.min_fecha)}.`;
-const fechaHacer = t => t.fecha < HOY ? HOY : t.fecha;
+// v19: nunca un día pasado. Dentro del mismo banco, hoy; a otro banco, hoy o el siguiente día hábil
+const fechaHacer = t => t.hab === 1 && (t.ya || t.hueco_fecha <= HOY) ? new Date(HOY) : t.fecha >= HOY && !t.ya ? t.fecha : t.hab === 1 ? new Date(HOY) : laborable(HOY);
+const tarde = t => t.fecha < HOY;
+const justo = (t, d) => t.hab > 1 && d >= fechaHacer(t) && habilAntes(d, t.hab) < fechaHacer(t);   // la transferencia normal puede no llegar a tiempo
+const urgente = t => (!!t.tarjeta && justo(t, t.tarjeta.fecha)) || justo(t, t.hueco_fecha) || (t.hab > 1 && t.hueco_fecha < HOY);
+// Traspasos ya atrasados a la misma cuenta: se hacen de una vez, así que se enseñan juntos y sumados
+function juntarTarde(l){
+  const r = [], por = {};
+  for (const x of l){ const k = x.t.a, y = tarde(x.t) && por[k];
+    if (y) y.t = {...y.t, importe: r2(y.t.importe + x.t.importe), queda: x.t.queda, otros: [...(y.t.otros || []), x.t]};
+    else { const z = {...x}; r.push(z); if (tarde(x.t)) por[k] = z; } }
+  return r;
+}
+const minimo = t => !!t.tarjeta || !!(t.cubre && t.cubre.tarjeta);   // la tarjeta aún puede subir
 function filaTraspaso(t, i, H){
-  const a = cuentaDe(t.a), f = fechaHacer(t), antes = [t.tarjeta ? `las tarjetas (${corta(t.tarjeta.fecha)})` : "", t.cubre ? `${/^hipoteca/i.test(t.cubre.concepto) ? "la hipoteca" : "«" + conceptoCorto(t.cubre) + "»"} (${corta(t.cubre.fecha)})` : ""].filter(Boolean).join(" y ");
+  const a = cuentaDe(t.a), f = fechaHacer(t), nom = e => /^hipoteca/i.test(e.concepto) ? "la hipoteca" : e.tarjeta ? "la tarjeta" : "«" + conceptoCorto(e) + "»",
+    partes = new Map(), apunta = (n, d) => partes.set(n, [...(partes.get(n) || []), corta(d)]);
+  if (t.tarjeta && t.tarjeta.fecha >= HOY) apunta("las tarjetas", t.tarjeta.fecha);
+  for (const x of [t, ...(t.otros || [])]) if (x.cubre) apunta(nom(x.cubre), x.cubre.tocaba || x.cubre.fecha);
+  const antes = [...partes].map(([n, d]) => `${n} (${d.join(" y ")})`).join(" y "), ya = t.hueco_fecha <= HOY;
   return `<button type="button" class="hc-f" data-traspaso="${H}|${i}"><span class="hc-d"><b>${f.getDate()}</b>${MESES[f.getMonth()]}</span>
-    <span class="hc-c"><b>${esc(cuentaDe(t.de).corto)} <span class="fl" aria-label="a">→</span> ${esc(a.grupo && a.grupo === cuentaDe(t.de).grupo ? a.corto : a.nombre)}</b><small>${t.fecha < HOY ? `Tocaba el ${corta(t.fecha)}: si ya lo hiciste, falta el extracto` : "Para " + esc(antes)}</small></span>
-    <span class="hc-v num">${eur0(t.importe)}${t.tarjeta ? "<small>como mínimo</small>" : ""}</span><span class="chev" aria-hidden="true">›</span></button>`;
+    <span class="hc-c"><b>${esc(cuentaDe(t.de).corto)} <span class="fl" aria-label="a">→</span> ${esc(a.grupo && a.grupo === cuentaDe(t.de).grupo ? a.corto : a.nombre)}</b><small>${!antes ? "Hace falta ya: está en negativo" : (ya ? "Hace falta ya, para " : "Para ") + esc(antes)}${justo(t, t.hueco_fecha) ? " · inmediata" : ""}</small></span>
+    <span class="hc-v num">${eur0(t.importe)}${minimo(t) ? "<small>como mínimo</small>" : ""}</span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 function queHacer(sel, H, max = 2){
   const cs = selCuentas(sel), p = prevision(H, null, sel), P = planTraspasos(H), una = cs.length === 1 ? cs[0] : null;
   const caja = (cls, ic, t, x, dia) => `<button type="button" class="verd ${cls}" ${dia ? `data-irdia="${dia}"` : "data-ir=\"futuro\""}><span class="verd-ic" aria-hidden="true">${ic}</span><span class="verd-t"><b>${t}</b><span>${x}</span></span><span class="verd-ir" aria-hidden="true">›</span></button>`;
   if (!p.min) return caja("neutro", "?", "Falta el saldo", "Sin saldo no se puede saber si llegas.");
-  const l = P ? P.traspasos.map((t, i) => ({t, i})).filter(({t}) => cs.some(c => c.id === t.de || c.id === t.a)) : [];
+  const l = P ? juntarTarde(P.traspasos.map((t, i) => ({t, i})).filter(({t}) => cs.some(c => c.id === t.de || c.id === t.a))).sort((a, b) => fechaHacer(a.t) - fechaHacer(b.t)) : [];
   // Cuentas en negativo que el plan no arregla (sin cuenta de ahorro, o la de ahorro sin nómina que la cubra)
   const rojas = cs.filter(c => c.saldo != null && !(P && (P.origen === c.id ? P.cubierto : P.traspasos.some(t => t.a === c.id)))).map(c => ({c, p: prevision(H, null, c.id)})).filter(x => x.p.min.saldo < 0);
   if (l.length){
@@ -809,18 +846,18 @@ function queHacer(sel, H, max = 2){
 }
 // Ficha de un traspaso propuesto
 function hojaTraspaso(clave){
-  const [H, i] = clave.split("|").map(Number), P = planTraspasos(H), t = P && P.traspasos[i]; if (!t) return;
+  const [H, i] = clave.split("|").map(Number), P = planTraspasos(H), x = P && juntarTarde(P.traspasos.map((t, i) => ({t, i}))).find(x => x.i === i), t = x && x.t; if (!t) return;
   const de = cuentaDe(t.de), a = cuentaDe(t.a), f = fechaHacer(t), ult = (C.tarjetas.liquidaciones || []).filter(l => l.importe != null).pop();
   // Cobros con importe que la cuenta de ahorro necesita antes de poder hacerlo
   const entran = de.saldo < t.importe && t.con_saldo ? prevision(H, null, de.id).ev.filter(e => e.importe > 0 && e.fecha <= f) : [];
   const f3 = (n, v, d) => `<li><span class="nom">${n}</span><span class="val num">${v}</span>${d ? `<span class="det">${d}</span>` : ""}</li>`;
   abrirHoja("Traspaso propuesto", `<p class="gran num">${eur(t.importe)}</p><p class="sub">${banco(de)} → ${banco(a)}</p>
     <ul class="lista">
-      ${f3("Cuándo", cap(DIAS_SEM[f.getDay()]) + " " + corta(f), [entran.length ? `Cuando hayan entrado ${entran.map(e => `«${esc(conceptoCorto(e))}» (${eur(e.importe)})`).join(" y ")}.` : "", t.inmediata ? "Con transferencia inmediata: la normal puede llegar después de las tarjetas." : "", +t.limite > +f ? `Para la ${t.cubre && /^hipoteca/i.test(t.cubre.concepto) ? "hipoteca" : "fecha del hueco"}, como muy tarde el ${corta(t.limite)}.` : ""].filter(Boolean).join(" "))}
+      ${f3("Cuándo", cap(DIAS_SEM[f.getDay()]) + " " + corta(f), [entran.length ? `Cuando hayan entrado ${entran.map(e => `«${esc(conceptoCorto(e))}» (${eur(e.importe)})`).join(" y ")}.` : "", t.inmediata || urgente(t) ? "Con transferencia inmediata: la normal puede llegar tarde." : "", +t.limite > +f ? `Para la ${t.cubre && /^hipoteca/i.test(t.cubre.concepto) ? "hipoteca" : "fecha del hueco"}, como muy tarde el ${corta(t.limite)}.` : ""].filter(Boolean).join(" "))}
       ${f3(`Sin él, ${esc(a.nombre)}`, `<span class="mal">${eur(t.hueco)}</span>`, `El ${corta(t.hueco_fecha)}${t.cubre ? `, con «${esc(conceptoCorto(t.cubre))}» (${eur(t.cubre.importe)}, ${esc((ETQ[t.cubre.certeza] || "").toLowerCase())})` : ""}.`)}
       ${t.tarjeta ? f3(`Tarjetas del ${corta(t.tarjeta.fecha)}`, t.tarjeta.importe == null ? "¿?" : eur(-t.tarjeta.importe), `Es solo lo ya gastado: el cargo puede ser mayor. Sin este traspaso, ${esc(a.nombre)} aguanta hasta ${eur(Math.max(0, t.tope))}.${ult && a.principal ? ` El último cargo fue de ${eur(ult.importe)}.` : ""} Cuando salga la liquidación, suma lo que pase de ${eur(-(t.tarjeta.importe || 0))}.`) : ""}
       ${t.queda != null ? f3(`Le queda a ${esc(de.nombre)}`, `<span class="${t.queda < 0 ? "mal" : ""}">${eur(t.queda)}</span>`, t.con_saldo ? cobertura(P) : "Con lo que ya tiene importe no llega: hazlo después de cobrar la nómina.") : ""}
-    </ul><p class="nota">Es una propuesta: no está restada en ningún saldo. El traspaso lo haces tú y se recalcula con cada extracto.</p>`);
+    </ul><p class="nota">Es una propuesta: no está restada en ningún saldo. El traspaso lo haces tú y se recalcula con cada extracto.${tarde(t) ? " Si ya lo has hecho, se quita al cargar el extracto." : ""}</p>`);
 }
 
 // Gráfico pequeño del saldo previsto de una cuenta, en escalones (el saldo cambia el día del cargo)
@@ -855,14 +892,14 @@ const cargoTarjeta = c => c.saldo == null ? null : prevision(60, null, c.id).ev.
 const iniciales = c => (c.corto !== c.nombre ? c.corto : c.nombre).split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase();
 // 2) Una cuenta en una fila; al abrirla, su gráfico y lo suyo. Los pagos completos están en Futuro.
 function filaCuenta(r, enGrupo, abierta){
-  const {c, p} = r, m = p ? p.min : null, prox = r.lista.find(e => e.importe == null || e.importe !== 0) || r.siguiente, tj = cargoTarjeta(c);
+  const {c, p} = r, m = p ? p.min : null, prox = r.lista.find(e => e.fecha >= HOY && (e.importe == null || e.importe !== 0)) || r.siguiente, tj = cargoTarjeta(c);
   const tocar = (e, n, d, v, tag) => `<li data-ev="${EVS.push(e) - 1}" tabindex="0" role="button" class="tap-f"><span class="bf-n">${n}<small>${d}${tag || ""}</small></span><span class="bf-v num">${v}</span></li>`;
   return `<details class="cb ${c.cls}" data-cb="${esc(c.id)}" ${abierta || ESTADO.abiertas[c.id] ? "open" : ""}><summary><span class="bc-logo" aria-hidden="true">${esc(iniciales(c))}</span>
       <span class="cb-n">${esc(enGrupo ? c.corto : c.nombre)}<small class="${r.estado.cls}">${esc(r.estado.t)}</small></span><span class="cb-v num">${eurS(c.saldo)}</span><span class="chev" aria-hidden="true">›</span></summary>
-    <div class="cb-d">${p ? `<div class="bc-graf">${chispa(p)}<div class="bc-graf-pie"><span>Hoy</span><span>${m.saldo !== p.s0 ? `Mínimo <b class="num ${m.saldo < 0 ? "mal" : ""}">${eur(m.saldo)}</b> el ${corta(m.fecha)}` : "No baja"}</span><span>${corta(p.fin)}</span></div></div>
+    <div class="cb-d">${p ? `<div class="bc-graf">${chispa(p)}<div class="bc-graf-pie"><span>${entre(p.ini, HOY) ? corta(p.ini) : "Hoy"}</span><span>${m.saldo !== p.s0 ? `Mínimo <b class="num ${m.saldo < 0 ? "mal" : ""}">${eur(m.saldo)}</b> el ${corta(m.fecha)}` : "No baja"}</span><span>${corta(p.fin)}</span></div></div>
       <ul class="bc-filas">
         ${prox ? tocar(prox, "Próximo movimiento", `${corta(prox.fecha)} · ${esc(cap(conceptoCorto(prox)))}`, `<span class="${prox.importe > 0 ? "positivo" : ""}">${prox.importe == null ? "¿?" : eur(prox.importe, true)}</span>`) : ""}
-        ${tj ? tocar(tj, "Tarjeta de crédito", `se cobra el ${corta(tj.fecha)} · ${tj.compras && tj.compras.length ? plural(tj.compras.length, "compra", "compras") : tj.liquidada ? "liquidada" : "sin compras todavía"}`, tj.importe == null ? "¿?" : eur(tj.importe), tj.certeza === "por_confirmar" ? etq("Por confirmar", "prev") : "") : ""}
+        ${tj ? tocar(tj, "Tarjeta de crédito", `${tj.atrasado || tj.fecha < HOY ? "tocaba el" : "se cobra el"} ${corta(tj.tocaba || tj.fecha)} · ${tj.compras && tj.compras.length ? plural(tj.compras.length, "compra", "compras") : tj.liquidada ? "liquidada" : "sin compras todavía"}`, tj.importe == null ? "¿?" : eur(tj.importe), tj.certeza === "por_confirmar" ? etq("Por confirmar", "prev") : "") : ""}
       </ul>` : `<p class="sub">Sin saldo no se puede prever.</p>`}
       <p class="nota" style="margin:0">${esc(origenTxt(c))}</p>
       <button class="bc-ver" type="button" data-verbanco="${esc(c.id)}">Ver sus pagos</button></div></details>`;
@@ -892,12 +929,13 @@ function tablaSuma(sel, H){
 function hojaEvento(e){
   const c = e.cuenta ? cuentaDe(e.cuenta) : null;
   const pc = c ? prevision(HZ(), null, c.id).ev.find(x => x.concepto === e.concepto && +x.fecha === +e.fecha) || e : e;
-  const etqC = e.certeza === "sin_importe" ? ETQ_SIN : e.certeza === "hipotesis" ? etq("Hipótesis", "hip") : etq(ETQ[e.certeza] || "Exacto", "prev");
+  const aviso = e.certeza === "aviso", etqC = e.certeza === "sin_importe" ? ETQ_SIN : e.certeza === "hipotesis" ? etq("Hipótesis", "hip") : etq(ETQ[e.certeza] || "Exacto", "prev");
   const si = e.importe != null && e.importe < 0 && pc.saldo != null && pc.saldo < 0 ? siDevuelve(e) : null, g = si ? (GRAV[si.gravedad] || GRAV.media) : null;
-  abrirHoja(esc(cap(e.concepto.replace(" (mínimo: lo ya gastado)", ""))), `<p class="gran num ${e.importe > 0 ? "positivo" : ""}">${e.importe == null ? "¿?" : eur(e.importe, true)}</p>
+  abrirHoja(esc(cap(e.concepto.replace(" (mínimo: lo ya gastado)", ""))), `${aviso ? "" : `<p class="gran num ${e.importe > 0 ? "positivo" : ""}">${e.importe == null ? "¿?" : eur(e.importe, true)}</p>`}
     <p class="sub">${cap(larga(e.fecha))} de ${e.fecha.getFullYear()}${c ? " · " + banco(c) : ""}</p>
     <ul class="lista">
-      <li><span class="nom">Qué cifra es</span><span class="val">${etqC}</span><span class="det">${e.certeza === "sin_importe" ? (e.importe == null && e.clase === "ingreso" ? "Aún no se sabe: no se suma en la previsión." : "Aún no se sabe: no se resta en la previsión.") : e.certeza === "ultimo_real" ? "El último importe real del extracto." : e.certeza === "por_confirmar" ? (e.tarjeta ? "Lo que ya has comprado. El cargo puede ser mayor hasta que salga la liquidación." : "Calculado con documentos: falta ver el primer cargo.") : e.liquidada ? "La liquidación real de la tarjeta." : "Importe exacto (recibo, contrato o documento)."}</span></li>
+      ${e.fecha < HOY && !aviso ? `<li><span class="nom">Ya tocaba</span><span></span><span class="det">Aún no está en el extracto cargado. Si ya ha pasado, se quita al cargar el nuevo.</span></li>` : ""}
+      ${aviso ? "" : `<li><span class="nom">Qué cifra es</span><span class="val">${etqC}</span><span class="det">${e.certeza === "sin_importe" ? (e.importe == null && e.clase === "ingreso" ? (e.atrasado ? "Aún no ha llegado: no se suma en la previsión." : "Aún no se sabe: no se suma en la previsión.") : "Aún no se sabe: no se resta en la previsión.") : e.certeza === "ultimo_real" ? "El último importe real del extracto." : e.certeza === "por_confirmar" ? (e.tarjeta ? "Lo que ya has comprado. El cargo puede ser mayor hasta que salga la liquidación." : "Calculado con documentos: falta ver el primer cargo.") : e.liquidada ? "La liquidación real de la tarjeta." : "Importe exacto (recibo, contrato o documento)."}</span></li>`}
       ${c && pc.saldo != null && e.importe != null ? `<li><span class="nom">Saldo de ${esc(c.nombre)} después</span><span class="val num ${pc.saldo < 0 ? "mal" : ""}">${eur(pc.saldo)}</span><span class="det">Previsto, sin contar el día a día.</span></li>` : ""}
       ${e.compras && e.compras.length ? `<li><span class="nom">Compras</span><span class="val">${e.compras.length}</span></li>${e.compras.slice().reverse().map(x => `<li><span class="det" style="grid-column:1">${corta(leer(x.fecha))} · ${esc(x.comercio)}</span><span class="val num" style="font-size:14px">${eur(x.importe)}</span></li>`).join("")}` : ""}
       ${e.certeza === "sin_importe" && e.clase !== "ingreso" && pc.tope != null ? `<li><span class="nom">Tope sin quedarte en negativo</span><span class="val num ${pc.tope < 0 ? "mal" : ""}">${pc.tope < 0 ? "ninguno" : eur(pc.tope)}</span><span class="det">Lo máximo que puede ser para que ${c ? esc(c.nombre) : "la cuenta"} no baje de 0 hasta el ${corta(pc.topeFecha)}. Es un cálculo, no una estimación.</span></li>` : ""}
@@ -915,6 +953,23 @@ function hojaMov(m){
       <li><span class="nom">Concepto del banco</span><span></span><span class="det">${esc(cap(m.concepto))}</span></li></ul>`);
 }
 
+// v19 · Datos antiguos: con más de 7 días, se dice en Inicio qué cuenta hay que poner al día
+function avisoDatos(sel){
+  const l = selCuentas(sel).filter(c => c.visto && entre(c.visto, HOY) > 7); if (!l.length) return "";
+  const quien = cs => [...new Set(cs.map(c => { const g = GRUPOS.find(g => g.cs.includes(c)); return g && g.cs.every(x => cs.includes(x)) ? g.nombre : c.nombre; }))].join(" y ");
+  const partes = [...new Set(l.map(c => iso(c.visto)))].sort().map(d => `del ${corta(leer(d))} en ${quien(l.filter(c => iso(c.visto) === d))}`);
+  const dias = Math.max(...l.map(c => entre(c.visto, HOY)));
+  return `<p class="av-datos"><span aria-hidden="true">↻</span><span><b>${partes.length === 1 && l.length === selCuentas(sel).length ? `Tus datos son del ${corta(l[0].visto)}` : "Datos " + esc(partes.join(" y ")).replace(/ y I/g, " e I")}.</b> Pasa el extracto nuevo a PATRIMONIO.${dias > 15 ? " Mientras, lo de abajo puede haber cambiado." : ""}</span></p>`;
+}
+// v19 · «No olvides»: los vencimientos con su aviso ya abierto (aviso_dias), hasta que pasan. Lo que es un cargo enseña su importe
+function noOlvides(sel){
+  const l = C.vencimientos.filter(v => v.fecha && v.aviso_dias && enSel(v, sel) && (leer(v.fecha) >= HOY || v.es_cargo) && !yaPagado(v, cuentaDe(idCuenta(v))) && sumar(leer(v.fecha), -v.aviso_dias) <= HOY).sort((a, b) => a.fecha < b.fecha ? -1 : 1);
+  if (!l.length) return "";
+  return `<section class="hacer olv"><div class="hc-t"><span>No olvides</span></div>${l.map(v => { const d = leer(v.fecha), c = cuentaDe(idCuenta(v)),
+    e = {fecha: d, concepto: v.nombre, importe: v.es_cargo && v.importe != null ? -v.importe : null, certeza: v.es_cargo ? (v.importe == null ? "sin_importe" : v.certeza || "exacto") : "aviso", clase: v.es_cargo ? "gasto" : "aviso", nota: v.nota, origen: "vencimiento", cuenta: c.id};
+    return `<button type="button" class="hc-f" data-ev="${EVS.push(e) - 1}"><span class="hc-d"><b>${d.getDate()}</b>${MESES[d.getMonth()]}</span><span class="hc-c"><b>${esc(v.nombre.replace(/ \([^()]*\)/g, "").replace(/^Renovación del /, "Renovación "))}</b><small>${punto(c)}${esc(c.nombre)} · ${d < HOY ? "tocaba hace " + plural(entre(d, HOY), "día", "días") : entre(HOY, d) ? "en " + plural(entre(HOY, d), "día", "días") : "hoy"}</small></span><span class="hc-v num">${e.importe == null ? "" : eur0(-e.importe)}</span><span class="chev" aria-hidden="true">›</span></button>`; }).join("")}</section>`;
+}
+
 function vistaInicio(el){
   const sel = SEL(), cs = selCuentas(sel), H = HZ(), p = prevision(H, null, sel), conS = cs.filter(c => c.saldo != null);
   const total = r2(conS.reduce((a, c) => a + c.saldo, 0)), reservado = sel === "todas" ? posicionLiquida().comprometido : 0;
@@ -926,9 +981,10 @@ function vistaInicio(el){
       <div class="h-barra" aria-hidden="true">${conS.filter(q => q.saldo > 0).map(q => `<i class="${q.cls}" style="flex:${q.saldo}"></i>`).join("")}</div>
       <div class="h-libre"><span>Ya gastado con tarjeta<b class="num">${eur(-tarjetas)}</b></span><span>${reservado ? `Queda, sin ${eur0(reservado)} reservados` : "Queda cuando se cobren"}<b class="num ${queda < 0 ? "rojo" : ""}">${eur(queda)}</b></span></div>
     </div>`;
-  h += queHacer(sel, H) + bloqueCuentas(sel, H);
-  const prox = p.ev.filter(e => e.certeza !== "aviso" && !e.neutro).slice(0, 5);
-  h += `<div class="bloque"><h3>Lo próximo <button class="enlace" type="button" data-ir="futuro">Ver todo</button></h3>${prox.length ? `<ul class="movs">${prox.map(e => tocable(filaMov(e, cs.length === 1, cs.length > 1), e)).join("")}</ul>` : `<p class="sub">Nada previsto en ${H} días.</p>`}</div>`;
+  h += avisoDatos(sel) + queHacer(sel, H) + noOlvides(sel) + bloqueCuentas(sel, H);
+  const previstos = p.ev.filter(e => e.certeza !== "aviso" && !e.neutro), prox = previstos.filter(e => e.fecha >= HOY).slice(0, 5), yaT = previstos.filter(e => e.fecha < HOY);
+  h += `<div class="bloque"><h3>Lo próximo <button class="enlace" type="button" data-ir="futuro">Ver todo</button></h3>${prox.length ? `<ul class="movs">${prox.map(e => tocable(filaMov(e, cs.length === 1, cs.length > 1), e)).join("")}</ul>` : `<p class="sub">Nada previsto en ${H} días.</p>`}
+    ${yaT.length ? `<details class="mas"><summary>${plural(yaT.length, "movimiento ya tocaba", "movimientos ya tocaban")} y no ${yaT.length === 1 ? "está" : "están"} en el extracto</summary><ul class="movs">${yaT.map(e => tocable(filaMov(e, cs.length === 1, cs.length > 1), e)).join("")}</ul></details>` : ""}</div>`;
   if (sel === "todas"){
     h += bloqueMetas();
     const K = D.cartera, vF = K && K.totales ? K.totales.valor_total_eur || 0 : 0;   // v18: sin fondos, la tarjeta sobra (están en Patrimonio y en Herramientas)
@@ -942,7 +998,7 @@ function vistaInicio(el){
 const GRUPO_SIN = {id: "_sin", nombre: "Sin banco (familia)", cls: "b-gris"};
 function bloqueCartera(){
   const K = D.cartera;
-  if (!K) return `<section class="bloque"><h3>${icono("inversiones")}Fondos y acciones</h3><p class="sub">No encuentro la cartera. Pídesela al agente de inversiones.</p></section>`;
+  if (!K) return `<section class="bloque"><h3>${icono("inversiones")}Fondos y acciones</h3><p class="sub">No encuentro la cartera. Pídesela a PATRIMONIO.</p></section>`;
   const t = K.totales || {}, pos = K.posiciones || [], plan = K.plan_mensual || {}, sem = plan.semaforo || "—";
   const semCls = sem === "rojo" ? "rojo" : sem === "ambar" || sem === "ámbar" ? "oro" : "verde";
   const fv = K.fecha_valoracion ? corta(leer(K.fecha_valoracion)) + "/" + K.fecha_valoracion.slice(0, 4) : "—";
@@ -951,7 +1007,7 @@ function bloqueCartera(){
     ${pos.length ? `<div class="obj-t"><span>Ahora</span><span>${["nucleo", "satelite"].map(b => pesos[b] && pesos[b].peso_actual != null ? `${b === "nucleo" ? "Núcleo" : "Satélite"} ${Math.round(pesos[b].peso_actual * 100)} %${pesos[b].fuera_de_banda ? " ⚠ fuera de banda" : ""}` : "").filter(Boolean).join(" · ") || "—"}</span></div>` : ""}</div>`;
   let h = `<section class="bloque cartera"><h3><span>${icono("inversiones")}Fondos y acciones</span><span class="chip ${semCls}">Semáforo ${esc(sem)}</span></h3>`;
   if (!pos.length){
-    h += `<div class="vacio-inv"><b class="num">${eur(t.valor_total_eur || 0)}</b><span>Aún no tienes fondos ni acciones.</span><p>${esc(plan.nota || "")} Cuando compres, pásale el justificante del bróker al agente de inversiones: aquí verás lo invertido, lo que vale, lo que ganas o pierdes (€ y %), la rentabilidad anual (TIR) y el reparto frente a tu objetivo.</p></div>${barraObj}`;
+    h += `<div class="vacio-inv"><b class="num">${eur(t.valor_total_eur || 0)}</b><span>Aún no tienes fondos ni acciones.</span><p>${esc(D.aportacion && D.aportacion.fase_texto ? D.aportacion.fase_texto + "." : plan.nota || "")} Cuando compres, pasa el justificante a PATRIMONIO y aquí verás cuánto vale y cuánto ganas o pierdes.</p></div>${barraObj}`;
   } else {
     const coste = r2(pos.reduce((a, x) => a + (x.coste_eur || 0), 0)), valorados = pos.every(x => x.valor_eur != null);
     const valor = t.valor_total_eur || 0, gan = valorados ? r2(valor - coste) : null, pct = gan != null && coste ? gan / coste * 100 : null;
@@ -972,9 +1028,9 @@ function bloqueCartera(){
   const pc = v => v == null ? "—" : (v > 0 ? "+" : "") + String(v).replace(".", ",") + " %";
   h += `<details class="metodo expect"><summary>Expectativas de mercado ${etq("Hipótesis", "hip")}</summary>${items.length ? `<ul class="bc-filas">${items.map(x => { const cad = x.caduca && leer(x.caduca) < HOY;
       return `<li class="${cad ? "caducada" : ""}"><span class="bf-n">${esc(x.nombre)}<small>${esc(x.ambito || "")} · plazo ${esc(x.plazo_anos ?? "—")} años · ${esc(x.fuente || "sin fuente")}${x.fecha_dato ? " · " + corta(leer(x.fecha_dato)) : ""}${cad ? " · CADUCADA" : x.caduca ? " · caduca " + corta(leer(x.caduca)) : ""}</small></span><span class="bf-v num">${pc(x.adverso)} / ${pc(x.central)} / ${pc(x.favorable)}</span></li>`; }).join("")}</ul>
-      <p class="nota">Adverso / central / favorable, ${esc((items[0] && items[0].unidad) || "% anual")}. Las prepara el agente de inversiones con fuentes oficiales o de gestoras (nunca foros). Son Hipótesis: no entran en ningún cálculo ni son una recomendación de compra o venta.</p>`
-    : `<p class="sub">Aún no hay expectativas. Pídeselas al agente de inversiones.</p>`}</details>`;
-  return h + `<p class="nota">Datos reales del agente de inversiones.</p></section>`;
+      <p class="nota">Adverso / central / favorable, ${esc((items[0] && items[0].unidad) || "% anual")}. Las prepara PATRIMONIO con fuentes oficiales o de gestoras (nunca foros). Son Hipótesis: no entran en ningún cálculo ni son una recomendación de compra o venta.</p>`
+    : `<p class="sub">Aún no hay expectativas. Pídeselas a PATRIMONIO.</p>`}</details>`;
+  return h + `<p class="nota">Datos reales de tu cartera.</p></section>`;
 }
 
 // METAS (v14, 08/12/2026): las calcula generar_datos.py (calcular_metas) con datos reales; la app solo las enseña.
@@ -1202,12 +1258,13 @@ function vistaFuturo(el){
   // v16: Futuro más corto. A la vista, el próximo mes y siempre hasta el primer día en que una cuenta se queda corta; el resto, con un botón
   const mios = P ? P.traspasos.map((t, i) => ({t, i})).filter(({t}) => selCuentas(sel).some(q => q.id === t.de || q.id === t.a)) : [];
   const hastaF = mios.slice(0, 1).reduce((d, {t}) => t.hueco_fecha > d ? t.hueco_fecha : d, sumar(HOY > BASE ? HOY : BASE, 31));
-  const evs = ESTADO.verFuturo ? p.ev : p.ev.filter(e => e.fecha <= hastaF);
+  const todos = p.ev.filter(e => e.certeza !== "aviso" || e.fecha >= HOY), evs = ESTADO.verFuturo ? todos : todos.filter(e => e.fecha <= hastaF);   // un recordatorio pasado ya está en «No olvides» de Inicio
   // Los traspasos propuestos, en su día, marcados como propuesta: no cambian ningún saldo de la lista
-  const prop = mios.map(({t, i}) => ({t, i, fecha: fechaHacer(t)})), propuestos = d => { let x = ""; while (prop.length && prop[0].fecha <= d){ const q = prop.shift(), k = ym(q.fecha); if (k !== mesAnt){ x += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; }
+  const prop = juntarTarde(mios).map(({t, i}) => ({t, i, fecha: fechaHacer(t)})).sort((a, b) => a.fecha - b.fecha), propuestos = d => { let x = ""; while (prop.length && prop[0].fecha <= d){ const q = prop.shift(), k = ym(q.fecha); if (k !== mesAnt){ x += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; }
     const sale = !todas && c.id === q.t.de; x += `<li class="mov prop tap" data-traspaso="${H}|${q.i}" tabindex="0" role="button"><span class="fd"><b>${q.fecha.getDate()}</b>${MESES[q.fecha.getMonth()]}</span><span class="mi" aria-hidden="true">↔</span><span class="mc"><span class="mn">${todas ? `De ${esc(cuentaDe(q.t.de).nombre)} a ${esc(cuentaDe(q.t.a).nombre)}` : sale ? "Pasa a " + esc(cuentaDe(q.t.a).nombre) : "Recibe de " + esc(cuentaDe(q.t.de).nombre)}</span><span class="ms">Propuesta · no está en los saldos</span></span><span class="mv"><b class="num">${eur(q.t.importe)}</b></span></li>`; } return x; };
   for (const e of evs){ lista += propuestos(e.fecha); const k = ym(e.fecha); if (k !== mesAnt){ lista += `<li class="mes-sep">${nombreMes(k)}</li>`; mesAnt = k; } lista += tocable(filaMov(e, true, conBanco), e); }
-  const masF = p.ev.length > evs.length ? `<button class="enlace" type="button" data-verfuturo style="margin-top:10px">Ver los ${p.ev.length} movimientos previstos</button>` : "";
+  lista += propuestos(ESTADO.verFuturo ? p.fin : hastaF);
+  const masF = todos.length > evs.length ? `<button class="enlace" type="button" data-verfuturo style="margin-top:10px">Ver los ${todos.length} movimientos previstos</button>` : "";
   const pend = C.pendientes.filter(x => enSel(x, sel)), venc = C.vencimientos.filter(x => enSel(x, sel)), fijos = listaFijos(sel, largo);
   const bancoDe = x => conBanco ? punto(cuentaDe(idCuenta(x))) + esc(cuentaDe(idCuenta(x)).nombre) + " · " : "";
   el.innerHTML = `
@@ -1321,12 +1378,12 @@ function quitarCompra(i){
 function eventosCompra(c, d){
   const nombre = c.que || "Compra", imp = aNum(c.importe) || 0, ev = [];
   if (c.forma === "tarjeta"){
-    const cargo = laborable(new Date(d.getFullYear(), d.getMonth() + 1, C.tarjetas.dia_cargo));
+    const cargo = new Date(d.getFullYear(), d.getMonth() + 1, C.tarjetas.dia_cargo);
     ev.push({fecha: cargo, concepto: nombre + " (tarjeta)", importe: -imp, clase: "gasto"});
   } else if (c.forma === "financiado"){
     const ent = aNum(c.entrada) || 0, cuota = aNum(c.cuota) || 0, n = Math.max(0, Math.round(aNum(c.plazo) || 0));
     if (ent) ev.push({fecha: d, concepto: nombre + " (entrada)", importe: -ent, clase: "gasto"});
-    for (let k = 1; k <= n; k++) ev.push({fecha: laborable(new Date(d.getFullYear(), d.getMonth() + k, Math.min(d.getDate(), 28))), concepto: nombre + ` (cuota ${k}/${n})`, importe: -cuota, clase: "gasto"});
+    for (let k = 1; k <= n; k++) ev.push({fecha: new Date(d.getFullYear(), d.getMonth() + k, Math.min(d.getDate(), 28)), concepto: nombre + ` (cuota ${k}/${n})`, importe: -cuota, clase: "gasto"});
   } else ev.push({fecha: d, concepto: nombre, importe: -imp, clase: "gasto"});
   // Si da ingresos: entran cada mes desde el mes siguiente (Hipótesis del usuario)
   const ing = c.tipo === "renta" ? aNum(c.ingreso) : null;
@@ -1382,7 +1439,7 @@ function evaluarCompra(c, fechaForzada){
 // Primer día (hasta 180) en que la compra deja el colchón entero; si no, el primero en que no quedas en negativo
 function mejorFecha(c){
   let sinNeg = null;
-  for (let k = 1; k <= 180; k++){
+  for (let k = Math.max(1, entre(BASE, HOY)); k <= 180; k++){   // v19: de hoy en adelante
     const d = sumar(BASE, k), r = evaluarCompra(c, d);
     if (r.con.min.saldo >= COLCHON_BASE()) return {d, sinNeg};
     if (!sinNeg && r.con.min.saldo >= 0) sinNeg = d;
@@ -1402,7 +1459,7 @@ function vistaComprar(el){
       <div class="form-compra">
         <label class="ancho">Qué<input type="text" id="c-que" value="${esc(c.que)}" placeholder="Ruedas, reloj, viaje…"></label>
         <label>Precio (€)<input type="text" inputmode="decimal" id="c-importe" value="${esc(c.importe)}" placeholder="0,00"></label>
-        <label>Cuándo<input type="date" id="c-fecha" value="${esc(c.fecha)}" min="${iso(sumar(BASE, 1))}"></label>
+        <label>Cuándo<input type="date" id="c-fecha" value="${esc(c.fecha)}" min="${iso(HOY > BASE ? HOY : sumar(BASE, 1))}"></label>
         <div class="campo ancho"><span>Qué tipo de compra es <span class="tenue" style="font-weight:500">· ${TIPOS[c.tipo][1]}</span></span>${segC("tipo", TIPOS, c.tipo)}</div>
         <div class="campo ancho"><span>Cómo la pagas</span>${segC("forma", FORMAS, c.forma)}</div>
         ${c.tipo !== "consumo" ? `<label>Valor si lo vendieras (€)<input type="text" inputmode="decimal" id="c-reventa" value="${esc(c.reventa)}" placeholder="Lo que te darían"></label>` : ""}
@@ -1522,7 +1579,7 @@ function vistaAportacion(el){
   h += `<section class="bloque"><h3>Qué hacer${ens ? " (ensayo)" : ""} <span class="chip">Cálculo ${fe(A.periodo.dia_calculo)} · próximo ${fe(A.periodo.proximo_calculo)}</span></h3>
     ${lista.length ? `<ul class="bc-filas">${lista.map(o => fila(esc(o.fondo), eur(o.importe), `${esc(o.cubo)} · ${esc(o.como)}${o.nota ? " · " + esc(o.nota) : ""}`)).join("")}</ul>`
       : `<p class="sub">${A.freno ? "Este mes no se aporta: no hay dinero sin bajar del margen para el día a día (freno)." : ens ? "En la fase 0 no se invierte." : "Nada que invertir este mes."}</p>`}
-    <p class="nota">La app propone; las órdenes las das tú en Ibercaja. Después, pasa el justificante al agente de inversiones para que lo apunte en la cartera.</p></section>`;
+    <p class="nota">La app propone; las órdenes las das tú en Ibercaja. Después, pasa el justificante a PATRIMONIO para que lo apunte en la cartera.</p></section>`;
   h += `<details class="metodo"><summary>Por qué</summary><ul class="bc-filas">${(A.explicacion || []).map(texto).join("")}</ul></details>`;
   h += `<details class="metodo"><summary>Puntuación <span class="chip ${pu.manda ? "verde" : ""}">${pu.manda ? "Manda este mes" : "Informativa: solo manda en la fase 2"}</span></summary>
     <div class="cifras"><div class="tile"><div class="n">Total</div><div class="v num">${pu.total} / 100</div><div class="d">Nivel ${esc(pu.nivel)} (${pu.nivel_pct} %)</div></div>
@@ -1582,7 +1639,7 @@ function vistaIngresos(el){
   el.innerHTML = h;
 }
 
-const HERRAMIENTAS = [["aportacion", "Aportación del mes", "Cuánto va a fondos y al colchón", false], ["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["ingresos", "Ingresos netos anuales", "Sueldo y alquileres, sin gastos", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", true]];
+const HERRAMIENTAS = [["aportacion", "Aportación del mes", "Cuánto va a fondos y al colchón", false], ["comprar", "¿Puedo comprarlo?", "Evalúa una compra", false], ["ingresos", "Ingresos netos anuales", "Sueldo y alquileres, sin gastos", false], ["financiacion", "Financiación", "Hipoteca, ratios y ventajas de Ibercaja", false]];
 const TITULOS = Object.fromEntries([...PRINCIPALES, ...HERRAMIENTAS].map(([k, n]) => [k, n]));
 const VISTAS = {inicio: vistaInicio, pasado: vistaPasado, futuro: vistaFuturo, patrimonio: vistaPatrimonio, comprar: vistaComprar, financiacion: vistaFinanciacion, aportacion: vistaAportacion, ingresos: vistaIngresos};
 // Direcciones de versiones anteriores, por si hay enlaces guardados
@@ -1685,9 +1742,9 @@ if (!D || !C || !PRI || !PRI.movs.length){
     const d = e.target.closest("[data-dia]"); if (d){ ESTADO.diaSel = d.dataset.dia; pintar(); document.querySelector(`[data-dia="${d.dataset.dia}"]`)?.focus(); }
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("hoja").hidden) cerrarHoja();
-    if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-ev]")){ e.preventDefault(); e.target.click(); } });
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("li[data-ev],li[data-mov],li[data-traspaso]")){ e.preventDefault(); e.target.click(); } });
   // Recuerda qué bancos tienes desplegados en Inicio
-  document.addEventListener("toggle", e => { const d = e.target; if (d.dataset && d.dataset.det) ESTADO.abiertas[d.dataset.det] = d.open; }, true);
+  document.addEventListener("toggle", e => { const d = e.target; if (d.dataset && d.dataset.cb && varias(SEL())) ESTADO.abiertas[d.dataset.cb] = d.open; }, true);
   let t, ancho = window.innerWidth;
   window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => { if (window.innerWidth !== ancho){ ancho = window.innerWidth; pintar(); } }, 150); });
   pintar();
